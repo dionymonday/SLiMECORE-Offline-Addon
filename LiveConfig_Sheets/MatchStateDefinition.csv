@@ -1,0 +1,10 @@
+MatchStateName,Duration,TransitionState
+EnteringMap,0.0,None
+WaitingToStart,60.0,Aborted
+InProgress,90.0,Aborted
+BeginGameCountdown,5.0,GameBegun
+GameBegun,6000.0,WaitingPostMatch
+WaitingPostMatch,300.0,ServerShutdown
+Aborted,5.0,ServerShutdown
+ServerShutdown,0.0,None
+LeavingMap,0.0,None

@@ -1,0 +1,38 @@
+# Base Steam game binaries (patched locally via SteamPatch/Apply_Steam_Addon.ps1)
+GASShooter/Binaries/Win64/GASShooterClient-Win64-Test.exe
+GASShooterClient.exe
+Engine/
+Manifest_*.txt
+
+# Player runtime data, logs, and crash dumps
+BugReports/
+**/BugReports/
+GASShooter/Saved/
+**/GASShooter/Saved/
+GASShooter/.sentry-native/
+*.log
+*.dmp
+*.pdb
+*.tmp
+state_capture_log.jsonl
+
+# Backups, caches, and temporary files
+*.bak
+*.bak_*
+*.orig
+*.orig_*
+*.old
+*_old.exe
+*_New.exe
+*.patched_*
+*.broken_*
+*.disabled
+_OriginalBackup/
+__pycache__/
+.cache/
+*.db
+stream_match_title.txt
+stream_status.txt
+
+*_bak*
+*_orig*

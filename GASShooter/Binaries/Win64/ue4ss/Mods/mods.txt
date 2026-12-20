@@ -1,0 +1,18 @@
+CheatManagerEnablerMod : 0
+ConsoleCommandsMod : 0
+ConsoleEnablerMod : 0
+SplitScreenMod : 0
+LineTraceMod : 0
+BPML_GenericFunctions : 0
+BPModLoaderMod : 0
+SLiMECORE_HUDFix : 0
+SLiMECORE_OnlineSync : 1
+SLiMECORE_BotAI : 0
+SLiMECORE_LobbyPlay : 1
+SLiMECORE_GASWatchdog : 1
+
+
+
+
+; Built-in keybinds, do not move up!
+Keybinds : 1

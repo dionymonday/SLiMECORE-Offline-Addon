@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SLiMECORE — Corehunter Selection Lounge</title>
+  <style>
+    :root {
+      --bg: #0B0E14;
+      --card-bg: rgba(16, 22, 34, 0.85);
+      --accent: #00E5FF;
+      --text: #F0F4F8;
+      --text-dim: #94A3B8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      min-height: 100vh;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+      background-image: url('HeroSelect_Background.png');
+      background-size: cover;
+      background-position: center;
+      background-attachment: fixed;
+    }
+    .backdrop-overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(11, 14, 20, 0.88);
+      z-index: 0;
+      pointer-events: none;
+    }
+    header {
+      position: relative;
+      z-index: 10;
+      padding: 18px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(15, 20, 32, 0.9);
+      border-bottom: 1px solid rgba(0, 229, 255, 0.3);
+      backdrop-filter: blur(8px);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .brand h1 {
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: 2px;
+      color: #00E5FF;
+      text-shadow: 0 0 16px rgba(0, 229, 255, 0.6);
+    }
+    .brand span {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: #94A3B8;
+      border-left: 2px solid rgba(255, 255, 255, 0.2);
+      padding-left: 14px;
+    }
+    .status-badge {
+      font-size: 12px;
+      font-weight: 800;
+      color: #00E676;
+      background: rgba(0, 230, 118, 0.15);
+      border: 1px solid rgba(0, 230, 118, 0.4);
+      padding: 6px 14px;
+      border-radius: 20px;
+      letter-spacing: 1px;
+    }
+    main {
+      position: relative;
+      z-index: 10;
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 24px;
+      padding: 24px 32px;
+      max-width: 1600px;
+      margin: 0 auto;
+      width: 100%;
+    }
+    .showcase-card {
+      background: var(--card-bg);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 14px;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+      min-height: 580px;
+    }
+    .showcase-img {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      object-fit: cover;
+      object-position: center top;
+      transition: opacity 0.3s ease, transform 0.4s ease;
+      opacity: 0.95;
+    }
+    .showcase-gradient {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: linear-gradient(180deg, rgba(11, 14, 20, 0) 40%, rgba(11, 14, 20, 0.85) 75%, rgba(11, 14, 20, 0.98) 100%);
+      pointer-events: none;
+    }
+    .showcase-info {
+      position: relative;
+      z-index: 2;
+      padding: 28px;
+    }
+    .hero-name {
+      font-size: 38px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      margin-bottom: 4px;
+      transition: color 0.3s ease;
+    }
+    .hero-role {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: var(--text-dim);
+      margin-bottom: 18px;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 20px;
+      margin-bottom: 20px;
+    }
+    .stat-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .stat-label {
+      font-size: 11px;
+      font-weight: 800;
+      color: #94A3B8;
+      width: 70px;
+    }
+    .stat-bar-bg {
+      flex: 1;
+      height: 7px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .stat-bar-fill {
+      height: 100%;
+      border-radius: 4px;
+      transition: width 0.4s ease, background 0.3s ease;
+    }
+    .stat-val {
+      font-size: 12px;
+      font-weight: 800;
+      width: 20px;
+      text-align: right;
+    }
+    .ability-box {
+      background: rgba(15, 20, 32, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 14px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .ability-row {
+      margin-bottom: 6px;
+    }
+    .ability-row:last-child { margin-bottom: 0; }
+    .ability-tag {
+      font-weight: 800;
+      color: #00E5FF;
+      margin-right: 6px;
+    }
+    .roster-panel {
+      background: var(--card-bg);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 14px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+    }
+    .roster-panel h2 {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 1.5px;
+      color: #CBD5E1;
+      margin-bottom: 16px;
+    }
+    .roster-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+    .hero-btn {
+      background: rgba(20, 26, 40, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .hero-btn:hover {
+      background: rgba(30, 40, 60, 0.9);
+      border-color: rgba(255, 255, 255, 0.3);
+      transform: translateX(4px);
+    }
+    .hero-btn.active {
+      border-width: 2px;
+      background: rgba(25, 35, 55, 0.95);
+      box-shadow: 0 0 16px var(--hero-glow);
+    }
+    .btn-info h3 {
+      font-size: 16px;
+      font-weight: 800;
+      margin-bottom: 2px;
+    }
+    .btn-info p {
+      font-size: 11px;
+      font-weight: 700;
+      color: #94A3B8;
+      letter-spacing: 1px;
+    }
+    .btn-indicator {
+      width: 4px;
+      height: 28px;
+      border-radius: 2px;
+    }
+    footer {
+      position: relative;
+      z-index: 10;
+      padding: 16px 32px;
+      background: rgba(15, 20, 32, 0.95);
+      border-top: 1px solid rgba(0, 229, 255, 0.3);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .mode-picker {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .mode-picker label {
+      font-size: 13px;
+      font-weight: 800;
+      color: #94A3B8;
+    }
+    .mode-select {
+      background: #151D2A;
+      color: #FFF;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 700;
+      outline: none;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .btn-lockin {
+      background: #00E5FF;
+      color: #000;
+      font-size: 15px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      padding: 12px 28px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      box-shadow: 0 0 20px rgba(0, 229, 255, 0.5);
+      transition: all 0.2s ease;
+    }
+    .btn-lockin:hover {
+      background: #33ECFF;
+      transform: scale(1.03);
+      box-shadow: 0 0 28px rgba(0, 229, 255, 0.8);
+    }
+  </style>
+</head>
+<body>
+  <div class="backdrop-overlay"></div>
+  <header>
+    <div class="brand">
+      <h1>SLiMECORE</h1>
+      <span>COREHUNTER SELECTION LOUNGE</span>
+    </div>
+    <div class="status-badge">● OFFLINE RESTORATION ACTIVE</div>
+  </header>
+
+  <main>
+    <div class="showcase-card">
+      <img id="showcaseImg" class="showcase-img" src="Nova.png" alt="Hero">
+      <div class="showcase-gradient"></div>
+      <div class="showcase-info">
+        <h1 id="heroName" class="hero-name" style="color: #00E5FF;">NOVA / SELECTOR</h1>
+        <p id="heroRole" class="hero-role">ENERGY MAGE / CROWD CONTROL</p>
+        
+        <div class="stats-grid">
+          <div class="stat-item">
+            <span class="stat-label">DAMAGE</span>
+            <div class="stat-bar-bg"><div id="barDamage" class="stat-bar-fill" style="width: 90%; background: #00E5FF;"></div></div>
+            <span id="valDamage" class="stat-val">9</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">MOBILITY</span>
+            <div class="stat-bar-bg"><div id="barMobility" class="stat-bar-fill" style="width: 60%; background: #00E5FF;"></div></div>
+            <span id="valMobility" class="stat-val">6</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">DEFENSE</span>
+            <div class="stat-bar-bg"><div id="barDefense" class="stat-bar-fill" style="width: 40%; background: #00E5FF;"></div></div>
+            <span id="valDefense" class="stat-val">4</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">CONTROL</span>
+            <div class="stat-bar-bg"><div id="barControl" class="stat-bar-fill" style="width: 100%; background: #00E5FF;"></div></div>
+            <span id="valControl" class="stat-val">10</span>
+          </div>
+        </div>
+
+        <div class="ability-box">
+          <div class="ability-row"><span class="ability-tag">✦ Weapon:</span><span id="descWeapon">Pulse Beam Blaster — High-velocity harmonic energy projection.</span></div>
+          <div class="ability-row"><span class="ability-tag" style="color: #64B5F6;">✦ Tactical:</span><span id="descSkill">Soundstorm Aura — Expanding sonic ripples that silence and slow enemies.</span></div>
+          <div class="ability-row"><span class="ability-tag" style="color: #FFD54F;">✦ Ultimate:</span><span id="descUlt">Beatblast Resonance — Massive area denial seismic shockwave.</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="roster-panel">
+      <h2>ROSTER CARDS</h2>
+      <div class="roster-list" id="rosterList"></div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="mode-picker">
+      <label>TARGET MODE:</label>
+      <select class="mode-select" id="modeSelect">
+        <option value="match">Scrimmage 3v3 Match vs AI</option>
+        <option value="menu">Main Menu & 3D Title Screen</option>
+        <option value="range">Weapons Shooting Range</option>
+        <option value="training">Movement Academy</option>
+        <option value="arena">3-Lane Combat Arena</option>
+      </select>
+    </div>
+    <div class="actions">
+      <span id="actionMsg" style="font-size: 13px; color: #00E676; font-weight: 700;">✓ Ready to Lock In</span>
+      <button class="btn-lockin" onclick="lockIn()">⚡ LOCK IN & PLAY</button>
+    </div>
+  </footer>
+
+  <script>
+    const heroes = [
+      {
+        key: 'selector',
+        name: 'Nova / Selector',
+        role: 'ENERGY MAGE / CROWD CONTROL',
+        color: '#00E5FF',
+        glow: 'rgba(0, 229, 255, 0.4)',
+        img: 'Nova.png',
+        damage: 9, mobility: 6, defense: 4, control: 10,
+        weapon: 'Pulse Beam Blaster — High-velocity harmonic energy projection.',
+        skill: 'Soundstorm Aura — Expanding sonic ripples that silence and slow enemies.',
+        ult: 'Beatblast Resonance — Massive area denial seismic shockwave.'
+      },
+      {
+        key: 'basil',
+        name: 'Basil',
+        role: 'HEAVY SUPPORT / FRONTLINE TANK',
+        color: '#FF9100',
+        glow: 'rgba(255, 145, 0, 0.4)',
+        img: 'Basil.png',
+        damage: 7, mobility: 5, defense: 10, control: 8,
+        weapon: 'Hydro-Cannon — Heavy slime burst projector with high impact knockback.',
+        skill: 'Fortified Bulwark — Deploys an impenetrable barrier while granting shield to allies.',
+        ult: 'Tidal Slam — Crashes into target area, knocking up and stunning all opponents.'
+      },
+      {
+        key: 'calico',
+        name: 'Calico',
+        role: 'STEALTH ASSASSIN / HIGH AGILITY',
+        color: '#00E676',
+        glow: 'rgba(0, 230, 118, 0.4)',
+        img: 'Calico.png',
+        damage: 10, mobility: 10, defense: 3, control: 5,
+        weapon: 'Dual Slime Blades — Hyper-fast melee slashes with scaling critical execute chance.',
+        skill: 'Shadow Blink — Instantly teleports behind target while entering brief cloaking.',
+        ult: 'Powder Keg Storm — Chains explosive charges across the battlefield with devastating burst.'
+      },
+      {
+        key: 'knight',
+        name: 'Knight / Claypool',
+        role: 'MELEE DEFENDER / SWORD & SHIELD',
+        color: '#FFD700',
+        glow: 'rgba(255, 215, 0, 0.4)',
+        img: 'Knight.png',
+        damage: 8, mobility: 6, defense: 9, control: 7,
+        weapon: 'Plasma Greatsword — Wide sweeping melee cleave that reflects oncoming projectiles.',
+        skill: 'Shield Charge — Charges forward, pinning the first enemy struck against walls.',
+        ult: 'Aegis Dome — Creates a protective fortress that renders allies inside immune to burst.'
+      },
+      {
+        key: 'scanner',
+        name: 'Scanner',
+        role: 'TECH RECON / SNIPER / LONG RANGE',
+        color: '#2979FF',
+        glow: 'rgba(41, 121, 255, 0.4)',
+        img: 'Scanner.png',
+        damage: 10, mobility: 4, defense: 4, control: 8,
+        weapon: 'Rail Recon Rifle — Pinpoint hitscan rifle with variable magnification zoom.',
+        skill: 'Sonar Dart — Reveals enemy positions through walls for the entire team.',
+        ult: 'Orbital Particle Strike — Calls down a devastating satellite laser beam from orbit.'
+      },
+      {
+        key: 'operator',
+        name: 'Operator',
+        role: 'TACTICAL MARKSMAN / ASSAULT',
+        color: '#38BDF8',
+        glow: 'rgba(56, 189, 248, 0.4)',
+        img: 'Scanner.png',
+        damage: 9, mobility: 7, defense: 6, control: 6,
+        weapon: 'Tactical Carbine Rifle — High sustained DPS with grenade launcher alt-fire.',
+        skill: 'Recon Dash — Rapid lateral boost that reloads weapon mid-dash.',
+        ult: 'Suppressive Barrage — Armor-shredding volley across choke points.'
+      },
+      {
+        key: 'toxic',
+        name: 'Fugu (Toxic)',
+        role: 'AREA DENIAL CHEMIST',
+        color: '#A3E635',
+        glow: 'rgba(163, 230, 53, 0.4)',
+        img: 'Nova.png',
+        damage: 8, mobility: 6, defense: 6, control: 10,
+        weapon: 'Venom Scatter Injector — Fires corrosive bio-slime bolts with DoT.',
+        skill: 'Toxin Cloud Canister — Deploys lingering chemical fog to zone enemies.',
+        ult: 'Pandemic Meltdown — Floods the arena with virulent acid pools.'
+      },
+      {
+        key: 'arms',
+        name: 'Arms',
+        role: 'HEAVY BRAWLER / BRUISER',
+        color: '#F97316',
+        glow: 'rgba(249, 115, 22, 0.4)',
+        img: 'Basil.png',
+        damage: 9, mobility: 6, defense: 9, control: 8,
+        weapon: 'Pneumatic Gauntlets — Crushing melee gauntlets delivering staggering strikes.',
+        skill: 'Seismic Grapple Slam — Lunges forward and launches nearby foes.',
+        ult: 'Titan Overdrive — Massive mitigation and unstoppable knockout flurry.'
+      },
+      {
+        key: 'buster',
+        name: 'Pop (Buster)',
+        role: 'DEMOLITION EXPERT / TRAPPER',
+        color: '#EF4444',
+        glow: 'rgba(239, 68, 68, 0.4)',
+        img: 'Knight.png',
+        damage: 10, mobility: 5, defense: 6, control: 8,
+        weapon: 'Sticky Detonator Launcher — Proximity and remote-detonated explosives.',
+        skill: 'Cluster Mine Trap — Concealed bounce mines that erupt on push.',
+        ult: 'Mega Carpet Bomb — Rains chained ordnance across the objective.'
+      },
+      {
+        key: 'anise',
+        name: 'Anise / Vandal',
+        role: 'STARTER SCOUT / BALANCED SKIRMISHER',
+        color: '#FF4081',
+        glow: 'rgba(255, 64, 129, 0.4)',
+        img: 'Anise.png',
+        damage: 7, mobility: 9, defense: 6, control: 6,
+        weapon: 'Dual SMG Spray — High fire-rate dual submachine guns optimal for hit-and-run.',
+        skill: 'Acrobatic Vault — Performs an agile wall launch resetting jump momentum.',
+        ult: 'Overdrive Surge — Supercharges attack rate, movespeed, and reload velocity.'
+      }
+    ];
+
+    let currentHero = heroes[0];
+
+    // Web Audio Synthesizer
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playChime(f1, f2) {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f1, now);
+      osc.frequency.setValueAtTime(f2, now + 0.08);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    }
+
+    function playLockInSound() {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      [523, 659, 784, 1046].forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.25, now + idx * 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + idx * 0.04);
+        osc.stop(now + 0.55);
+      });
+    }
+
+    const rosterList = document.getElementById('rosterList');
+    heroes.forEach((h, idx) => {
+      const btn = document.createElement('div');
+      btn.className = 'hero-btn' + (idx === 0 ? ' active' : '');
+      btn.style.setProperty('--hero-glow', h.glow);
+      btn.innerHTML = `
+        <div class="btn-info">
+          <h3 style="color: ${h.color};">${h.name}</h3>
+          <p>${h.role}</p>
+        </div>
+        <div class="btn-indicator" style="background: ${h.color};"></div>
+      `;
+      btn.onclick = () => selectHero(h, btn);
+      rosterList.appendChild(btn);
+    });
+
+    function selectHero(hero, btnElement) {
+      currentHero = hero;
+      playChime(1200, 1600);
+
+      document.querySelectorAll('.hero-btn').forEach(b => b.classList.remove('active'));
+      btnElement.classList.add('active');
+
+      document.getElementById('showcaseImg').src = hero.img;
+      const nameElem = document.getElementById('heroName');
+      nameElem.textContent = hero.name.toUpperCase();
+      nameElem.style.color = hero.color;
+      document.getElementById('heroRole').textContent = hero.role;
+
+      ['Damage', 'Mobility', 'Defense', 'Control'].forEach(stat => {
+        const val = hero[stat.toLowerCase()];
+        const bar = document.getElementById('bar' + stat);
+        bar.style.width = (val * 10) + '%';
+        bar.style.background = hero.color;
+        document.getElementById('val' + stat).textContent = val;
+      });
+
+      document.getElementById('descWeapon').textContent = hero.weapon;
+      document.getElementById('descSkill').textContent = hero.skill;
+      document.getElementById('descUlt').textContent = hero.ult;
+      document.getElementById('actionMsg').textContent = `✓ Selected: ${hero.name}`;
+      document.getElementById('actionMsg').style.color = hero.color;
+    }
+
+    function lockIn() {
+      playLockInSound();
+      const mode = document.getElementById('modeSelect').value;
+      const msg = document.getElementById('actionMsg');
+      msg.textContent = `⚡ LOCKED IN: ${currentHero.name}! Launching ${mode}...`;
+      msg.style.color = '#FFD700';
+    }
+  </script>
+</body>
+</html>

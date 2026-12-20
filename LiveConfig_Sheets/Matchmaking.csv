@@ -1,0 +1,11 @@
+Matchmaking Name,QueueName,Message,MapName,ProfileName
+Default,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault,
+ranked,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault,
+unranked,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault,
+solo_test,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault,
+duo_test,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault,
+1v0,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault,TestMatchmaking
+1v1,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault,TestMatchmaking
+scrimmageAI,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault_AI,VsAI
+3v3,Play!,Wait for Matchmaking Queue in Slime Hub,Meta_Assault,
+shooting-range,Play!,Wait for Matchmaking Queue in Slime Hub,ShootingRange_P,

@@ -1,0 +1,9 @@
+Identifier,Value
+Playerstats.Endpoint,https://hzqdqfzabai4kszo5c3gaj4p3y0zlmdh.lambda-url.us-west-2.on.aws/
+MainMenu.Leaderboards.url,https://leaderboard.genpop.cc/
+Playerstats.ExcludedTypes,"Mass.Transfer,Mass.Create,Mass.Destroy,VendingMachine.Opened,VendingMachine.Closed,ResetTalents,Effect,Ability"
+LobbyConnectionAlert,
+MainMenuMessage,
+ExtraSessionMaps,"3Lane_Map,RandomCombatTestMap,Tutorial_InWorld"
+DiscordMatchmakingBotUrl,https://discord-matchmaking-bot.genpop.io/playersInQueue
+EndOfMatchBaseUrl,https://leaderboard.genpop.cc/eom.html

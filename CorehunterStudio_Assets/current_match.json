@@ -1,0 +1,69 @@
+{
+  "match_number": 1,
+  "mode": "3v3 Competitive Scrimmage",
+  "status": "MATCH COMPLETE \u2014 VICTORY CELEBRATION",
+  "map_name": "Metropolitan Assault (Full Siege)",
+  "map_subtitle": "3v3 Full Live Siege Scrimmage",
+  "map_path": "/Game/Maps/Assault/Meta_Assault",
+  "current_round": 1,
+  "max_rounds": 5,
+  "altar": "Ocean Altar",
+  "elapsed_seconds": 53,
+  "last_winner": "",
+  "last_kill": "",
+  "updated_at": "19:42:25",
+  "team1": {
+    "name": "BLUE TEAM",
+    "score": 0,
+    "heroes": [
+      {
+        "name": "Nova (Hatch)",
+        "title": "Energy Mage / CC",
+        "role": "Mage / CC",
+        "icon": "Nova.png",
+        "color": "#A855F7"
+      },
+      {
+        "name": "Basil",
+        "title": "Heavy Support / Tank",
+        "role": "Tank / Support",
+        "icon": "Basil.png",
+        "color": "#10B981"
+      },
+      {
+        "name": "Calico",
+        "title": "Stealth Assassin",
+        "role": "Assassin",
+        "icon": "Calico.png",
+        "color": "#EC4899"
+      }
+    ]
+  },
+  "team2": {
+    "name": "RED TEAM",
+    "score": 0,
+    "heroes": [
+      {
+        "name": "Scanner",
+        "title": "Sniper / Tech Recon",
+        "role": "Sniper",
+        "icon": "Scanner.png",
+        "color": "#6366F1"
+      },
+      {
+        "name": "Anise",
+        "title": "Speedster / Flanker",
+        "role": "Scout",
+        "icon": "Anise.png",
+        "color": "#00E5FF"
+      },
+      {
+        "name": "Claypool (Knight)",
+        "title": "Melee Defender",
+        "role": "Defender",
+        "icon": "Knight.png",
+        "color": "#F59E0B"
+      }
+    ]
+  }
+}
