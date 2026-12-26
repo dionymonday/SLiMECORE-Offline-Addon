@@ -51,8 +51,9 @@ Play **SLiMECORE** (`SLIMECORE Playtest`) **100% offline**, against **3v3 AI Bot
 
 Whenever new fixes, maps, mods, or features are pushed to this GitHub repository, players receive them **automatically** without needing Git or Python installed:
 
-- **Automatic on Startup:** Opening **`Launch_SLiMECORE_Offline.bat`** performs a fast check against `dionymonday/SLiMECORE-Offline-Addon` and automatically downloads & installs any new update while preserving your chosen active Hero! *(If you have no internet connection, it skips in <1 second so offline play always works.)*
+- **Automatic on Startup:** Opening **`Launch_SLiMECORE_P2P.bat`** or **`Launch_SLiMECORE_Offline.bat`** performs a fast check against `dionymonday/SLiMECORE-Offline-Addon` and automatically downloads & installs any new update while preserving your saved P2P Display Name & chosen active Hero! *(If you have no internet connection, it skips in <1 second so offline play always works.)*
 - **1-Click Manual Update Anytime:**
+  - Click **`CHECK UPDATE`** right inside **`Launch_SLiMECORE_P2P.bat`**, **or**
   - Press **`[U]`** inside `Launch_SLiMECORE_Offline.bat`, **or**
   - Click **`AUTO-UPDATE`** inside `CorehunterStudio.exe`, **or**
   - Double-click **`Update_SLiMECORE_Addon.bat`** in your game folder.
@@ -112,15 +113,18 @@ Press **`[H]`** in `Launch_SLiMECORE_Offline.bat` or open **`CorehunterStudio.ex
 
 ---
 
-## 🌐 Playing With Friends (Online Multiplayer — Work in Progress)
+## 🌐 Playing With Friends (Online P2P Playtest — Ready to Test!)
 
-> **⚠️ Work in Progress:** Online multiplayer is **still actively being worked on**! All single-player modes are fully playable right now through **Option `[1]`** (after selecting your character first with **`[H]`**). New online updates will be delivered automatically through the Auto-Updater.
+> **🧪 Online P2P Playtest Build:** Double-click **`Launch_SLiMECORE_P2P.bat`** (or use the **`SLiMECORE Online P2P`** Desktop shortcut / Option **`[P]`** in `Launch_SLiMECORE_Offline.bat`). Both you and your friends automatically pull the latest P2P build from GitHub on startup — **zero Python or Git install required**!
 
-Once online testing is active, you and your friends must both have this add-on installed:
-
-1. **Host:** Open `Launch_SLiMECORE_Offline.bat` → Press **`[8]`** → Type a custom Room Code (e.g., `SlimeCity`) or press `Enter` to generate one. Share the code on Discord!
-2. **Friends:** Open `Launch_SLiMECORE_Offline.bat` → Press **`[9]`** → Paste the Room Code → Choose **`0`** (same team as Host) or **`Enter`** (opposing team).
-3. See [`PLAY_WITH_FRIENDS_GUIDE.md`](PLAY_WITH_FRIENDS_GUIDE.md) for full multiplayer details and tips.
+1. **Both Players:** Double-click **`Launch_SLiMECORE_P2P.bat`** (or run **`Update_SLiMECORE_Addon.bat`** first if upgrading from an older ZIP).
+2. **Host:**
+   - Enter your **Player Display Name** (saved automatically; duplicate names are collision-safe via unique `#TAG` Peer IDs).
+   - Select **`HOST Match`**, enter a **Special Room Code** (e.g. `SLIMECITY` — automatically trimmed & uppercased), and click **`LAUNCH TO MAIN MENU`**.
+   - Configure map & teams inside the **Main Menu Custom Lobby** and press **PLAY** (or press **`F6`** in Main Menu to quick-launch PvP Arena).
+3. **Joiners:**
+   - Enter your **Player Display Name**, select **`JOIN Match`**, leave **Host Target** on **`AUTO`** (or paste `HostIP:7779` for direct UDP / VPN / port-forwarded play), enter the same **Room Code** (`SLIMECITY`), and click **`LAUNCH TO MAIN MENU`**.
+   - When the Host starts the match, Joiners travel into the arena automatically. Buy Phase stays open until players Ready Up (**`X`**) or the Host manually skips warmup (**`F2`**); press **`F7`** in-game to log sync status.
 
 ---
 

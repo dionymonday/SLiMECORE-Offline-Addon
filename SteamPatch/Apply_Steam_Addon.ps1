@@ -240,19 +240,31 @@ try {
     }
 } catch {}
 
-# Step 3: Optional Desktop Shortcut
-Write-Host "[3/3] Creating Desktop Shortcut..." -ForegroundColor Cyan
+# Step 3: Optional Desktop Shortcuts (Offline Suite + Double-Click Online P2P Launcher)
+Write-Host "[3/3] Creating Desktop Shortcuts..." -ForegroundColor Cyan
 try {
     $desktop = [Environment]::GetFolderPath("Desktop")
-    $lnkPath = Join-Path $desktop "SLiMECORE Offline.lnk"
     $wsh = New-Object -ComObject WScript.Shell
+
+    $lnkPath = Join-Path $desktop "SLiMECORE Offline.lnk"
     $sc = $wsh.CreateShortcut($lnkPath)
     $sc.TargetPath = Join-Path $TargetDir "Launch_SLiMECORE_Offline.bat"
     $sc.WorkingDirectory = $TargetDir
     $sc.IconLocation = "$exePath,0"
     $sc.Description = "Launch SLiMECORE Offline & LAN Multiplayer"
     $sc.Save()
-    Write-Host "      [OK] Created 'SLiMECORE Offline' shortcut on your Desktop!" -ForegroundColor Green
+
+    $p2pBat = Join-Path $TargetDir "Launch_SLiMECORE_P2P.bat"
+    if (Test-Path -LiteralPath $p2pBat) {
+        $p2pLnk = Join-Path $desktop "SLiMECORE Online P2P.lnk"
+        $sc2 = $wsh.CreateShortcut($p2pLnk)
+        $sc2.TargetPath = $p2pBat
+        $sc2.WorkingDirectory = $TargetDir
+        $sc2.IconLocation = "$exePath,0"
+        $sc2.Description = "Launch SLiMECORE Double-Click Online P2P Multiplayer"
+        $sc2.Save()
+    }
+    Write-Host "      [OK] Created 'SLiMECORE Offline' & 'SLiMECORE Online P2P' shortcuts on your Desktop!" -ForegroundColor Green
 } catch {
     Write-Host "      [Note] Skipped Desktop shortcut creation: $_" -ForegroundColor Yellow
 }

@@ -74,6 +74,9 @@ local lastPipeAttemptTick = -999
 
 local mySlot = 0
 local myTeam = -1
+local liveDetectedTeam = nil
+local liveDetectedHero = nil
+local lastWrittenMeta = ""
 local isSpectator = false
 local myRoom = "AUTO"
 local myName = "Player"
@@ -141,14 +144,23 @@ local function CheckConfig()
             elseif k == "PIPE_ID" then
                 newPipeId = v
             elseif k == "TEAM" then
-                myTeam = tonumber(v) or -1
-                isSpectator = (myTeam == 2)
+                local cfgTeam = tonumber(v) or -1
+                isSpectator = (cfgTeam == 2)
+                if cfgTeam == -1 and liveDetectedTeam ~= nil and liveDetectedTeam >= 0 then
+                    myTeam = liveDetectedTeam
+                else
+                    myTeam = cfgTeam
+                end
             elseif k == "ROOM" then
                 myRoom = v
             elseif k == "PLAYER_NAME" then
                 myName = v
             elseif k == "HERO" then
-                myHero = v
+                if liveDetectedHero ~= nil and #liveDetectedHero > 0 then
+                    myHero = liveDetectedHero
+                else
+                    myHero = v
+                end
             elseif k == "ROLE" then
                 isHost = (string.upper(v) == "HOST")
             elseif k == "DAMAGE_MODE" then
@@ -700,6 +712,82 @@ local function ForcePawnTeam(pawn, targetTeam)
     end)
 end
 
+local KNOWN_HERO_TOKENS = {
+    { tok = "scanner",  name = "Scanner" },
+    { tok = "calico",   name = "Calico" },
+    { tok = "cilantro", name = "Cilantro" },
+    { tok = "selector", name = "Selector" },
+    { tok = "anise",    name = "Anise" },
+    { tok = "toxic",    name = "Toxic" },
+    { tok = "knight",   name = "Knight" },
+    { tok = "buster",   name = "Buster" },
+    { tok = "operator", name = "Operator" },
+    { tok = "marker",   name = "Marker" },
+    { tok = "sniper",   name = "Sniper" },
+    { tok = "glutton",  name = "Glutton" },
+    { tok = "arms",     name = "Arms" },
+    { tok = "basil",    name = "Basil" },
+}
+
+local function DetectLocalHeroName(pawn)
+    if not pawn or not pawn:IsValid() then return nil end
+    local ok, fn = pcall(function() return pawn:GetFullName() end)
+    if not ok or not fn then return nil end
+    local low = string.lower(fn)
+    for _, entry in ipairs(KNOWN_HERO_TOKENS) do
+        if string.find(low, entry.tok, 1, true) then
+            return entry.name
+        end
+    end
+    return nil
+end
+
+local function UpdateLocalMetaFile(localPawn, pc, inArena)
+    if not inArena then
+        if liveDetectedTeam ~= nil or liveDetectedHero ~= nil then
+            liveDetectedTeam = nil
+            liveDetectedHero = nil
+        end
+        return
+    end
+    if isSpectator then return end
+    local detTeam = nil
+    if localPawn and localPawn:IsValid() then
+        local t = GetPawnTeam(localPawn)
+        if t == 0 or t == 1 then detTeam = t end
+    end
+    if detTeam == nil and pc and pc:IsValid() then
+        pcall(function()
+            local ps = pc.PlayerState
+            if ps and ps:IsValid() and ps.TeamId ~= nil then
+                local t = tonumber(ps.TeamId) or -1
+                if t == 0 or t == 1 then detTeam = t end
+            end
+        end)
+    end
+    local detHero = DetectLocalHeroName(localPawn)
+    if detTeam ~= nil then
+        liveDetectedTeam = detTeam
+        myTeam = detTeam
+    end
+    if detHero ~= nil then
+        liveDetectedHero = detHero
+        myHero = detHero
+    end
+    local effTeam = (liveDetectedTeam ~= nil) and liveDetectedTeam or myTeam
+    local effHero = (liveDetectedHero ~= nil and #liveDetectedHero > 0) and liveDetectedHero or myHero
+    local metaSnap = string.format("TEAM=%d\nHERO=%s\n", effTeam, tostring(effHero or "Basil"))
+    if metaSnap ~= lastWrittenMeta then
+        lastWrittenMeta = metaSnap
+        local mf = io.open(syncDir .. "\\local_meta.txt", "w")
+        if mf then
+            mf:write(metaSnap)
+            mf:close()
+        end
+        Log(string.format("Updated live local_meta.txt -> TEAM=%d HERO=%s", effTeam, tostring(effHero)))
+    end
+end
+
 local function HeroToClassToken(heroName)
     local h = string.lower(Trim(heroName or ""))
     if h == "claypool" or h == "knight" then return "knight" end
@@ -1105,34 +1193,19 @@ LoopAsync(33, function()
             local curMap = UpdateCurrentMapFile(pc)
             local inArena = (curMap ~= "" and not string.find(curMap, "MainMenu"))
             local localPawn = inArena and GetLocalPawn(pc) or nil
+            if tickCounter % 15 == 0 then
+                UpdateLocalMetaFile(localPawn, pc, inArena)
+            end
 
             local localPayload = BuildLocalPayload(pc, localPawn)
             ExchangeStateWithBridge(localPayload)
             ExtractRoundGoEvents()
 
             if inArena then
-                -- Synchronized round start: host sends GO once every peer is loaded (or after 20s)
-                if isHost and not roundGoSent and localPawn and localPawn:IsValid() and next(remotePlayers) ~= nil then
-                    local elapsed = os.clock() - arenaLoadClock
-                    if elapsed >= 2.0 then
-                        local allIn = true
-                        for _, rp in pairs(remotePlayers) do
-                            if not HasFlag(rp.flags, FLAG_INARENA) and not HasFlag(rp.flags, FLAG_SPECTATOR) then
-                                allIn = false
-                                break
-                            end
-                        end
-                        if allIn or elapsed >= 20.0 then
-                            roundGoSent = true
-                            evSeqCounter = evSeqCounter + 1
-                            local evId = string.format("%s_%d_%d", myClientId, tickCounter, evSeqCounter)
-                            pendingOutEvents[#pendingOutEvents + 1] = string.format("GO,%s,*,%s", evId, curMap)
-                            Log(string.format("Host sending synced round GO (allLoaded=%s, %.1fs after load)", tostring(allIn), elapsed))
-                            ApplyRoundGo(pc)
-                        end
-                    end
-                end
+                -- Auto-skip disabled so Buy Phase / Item Shop / Ready Up (X) remain unlocked on arena load.
+                -- Inbound GO events only trigger when Host explicitly presses F2 to sync-skip warmup.
                 if roundGoPending and localPawn and localPawn:IsValid() then
+                    roundGoPending = false
                     ApplyRoundGo(pc)
                 end
                 ProcessInboundCombatEvents(pc, localPawn)
@@ -1209,6 +1282,26 @@ pcall(function()
                 tf:write("F11_BOOKMARK\n")
                 tf:close()
             end
+        end)
+    end)
+end)
+
+pcall(function()
+    RegisterKeyBind(Key.F2, function()
+        ExecuteInGameThread(function()
+            pcall(function()
+                CheckConfig()
+                if not syncEnabled or not isHost then return end
+                local pc = GetLocalPlayerController()
+                if not pc or not pc:IsValid() then return end
+                local curMap = lastWrittenMap or ""
+                if curMap == "" or string.find(curMap, "MainMenu") then return end
+                evSeqCounter = evSeqCounter + 1
+                local evId = string.format("%s_%d_%d", myClientId, tickCounter, evSeqCounter)
+                pendingOutEvents[#pendingOutEvents + 1] = string.format("GO,%s,*,%s", evId, curMap)
+                Log("Host pressed F2 -> broadcasting synced round skip (GO) to peers")
+                ApplyRoundGo(pc)
+            end)
         end)
     end)
 end)

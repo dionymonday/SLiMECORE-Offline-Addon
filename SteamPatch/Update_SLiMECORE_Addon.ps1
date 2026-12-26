@@ -14,6 +14,18 @@ param (
 $RepoOwner = "dionymonday"
 $RepoName  = "SLiMECORE-Offline-Addon"
 $Branch    = "main"
+
+$ScriptDirInit = Split-Path -Parent $MyInvocation.MyCommand.Path
+$SourceCfgPath = Join-Path $ScriptDirInit "update_source.json"
+if (Test-Path -LiteralPath $SourceCfgPath) {
+    try {
+        $srcCfg = Get-Content -LiteralPath $SourceCfgPath -Raw | ConvertFrom-Json
+        if ($srcCfg.repo_owner) { $RepoOwner = [string]$srcCfg.repo_owner }
+        if ($srcCfg.repo_name)  { $RepoName  = [string]$srcCfg.repo_name }
+        if ($srcCfg.branch)     { $Branch    = [string]$srcCfg.branch }
+    } catch {}
+}
+
 $ApiUrl    = "https://api.github.com/repos/$RepoOwner/$RepoName/commits/$Branch"
 $ZipUrl    = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/$Branch.zip"
 
@@ -42,9 +54,18 @@ $VersionFile = Join-Path $SaveDir "addon_version.txt"
 $HeroFile    = Join-Path $SaveDir "SelectedHero.txt"
 
 $LocalSha = ""
+$LocalBuildUtc = [DateTime]::MinValue
 if (Test-Path -LiteralPath $VersionFile) {
-    $firstLine = (Get-Content -LiteralPath $VersionFile -TotalCount 1 -ErrorAction SilentlyContinue)
-    if ($firstLine) { $LocalSha = $firstLine.Trim() }
+    $verLines = @(Get-Content -LiteralPath $VersionFile -ErrorAction SilentlyContinue)
+    if ($verLines.Count -ge 1 -and $verLines[0]) { $LocalSha = $verLines[0].Trim() }
+    foreach ($vl in $verLines) {
+        if ($vl -match '^BuildUtc:\s*(.+)$') {
+            $parsedDt = [DateTime]::MinValue
+            if ([DateTime]::TryParse($matches[1].Trim(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$parsedDt)) {
+                $LocalBuildUtc = $parsedDt
+            }
+        }
+    }
 }
 
 # Query GitHub latest commit SHA (fast timeout so offline users are never delayed)
@@ -70,13 +91,26 @@ if ($CommitInfo.commit -and $CommitInfo.commit.message) {
     $CommitMsg = ($CommitInfo.commit.message -split "`r?`n")[0]
 }
 
-# If version file doesn't exist yet on an already-installed folder during AutoStartup:
-# check if Update_SLiMECORE_Addon.bat already exists; if so and not Force, Check vs RemoteSha
-if ((-not $Force) -and (-not [string]::IsNullOrWhiteSpace($LocalSha)) -and ($LocalSha -eq $RemoteSha)) {
-    if (-not $AutoStartup) {
-        Write-Host "[Auto-Updater] You already have the latest SLiMECORE Add-On ($ShortRemote)!" -ForegroundColor Green
+$RemoteCommitUtc = [DateTime]::MinValue
+if ($CommitInfo.commit -and $CommitInfo.commit.committer -and $CommitInfo.commit.committer.date) {
+    [void][DateTime]::TryParse([string]$CommitInfo.commit.committer.date, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$RemoteCommitUtc)
+}
+
+# Up-to-date check + Downgrade protection (never overwrite a newer local P2P build with an older GitHub commit unless -Force)
+if (-not $Force) {
+    if ((-not [string]::IsNullOrWhiteSpace($LocalSha)) -and ($LocalSha -eq $RemoteSha)) {
+        if (-not $AutoStartup) {
+            Write-Host "[Auto-Updater] You already have the latest SLiMECORE Add-On ($ShortRemote)!" -ForegroundColor Green
+        }
+        exit 0
     }
-    exit 0
+    if (($LocalBuildUtc -gt [DateTime]::MinValue) -and ($RemoteCommitUtc -gt [DateTime]::MinValue) -and ($RemoteCommitUtc -le $LocalBuildUtc)) {
+        $ShortLocal = if ($LocalSha.Length -ge 7) { $LocalSha.Substring(0, 7) } else { "local" }
+        if (-not $AutoStartup) {
+            Write-Host "[Auto-Updater] Local build ($ShortLocal) is already newer than GitHub ($ShortRemote) — skipping downgrade." -ForegroundColor Green
+        }
+        exit 0
+    }
 }
 
 Write-Host ""
@@ -114,11 +148,16 @@ try {
     }
     $SrcPath = $ExtractedRoot.FullName.TrimEnd('\')
 
-    # Stop running SLiMECORE game/helper executables so Windows doesn't lock .exe/.dll files
+    # Stop running SLiMECORE game/helper executables & Python/PS P2P sidecars so Windows doesn't lock files
     Write-Host "[3/4] Stopping background helper processes & applying updated files..." -ForegroundColor Cyan
     foreach ($procName in @("GASShooterClient-Win64-Test", "SLiMECORE_Backend", "SLiMECORE_SyncBridge", "SLiMECORE_RelayServer", "CorehunterStudio", "SlimeCore")) {
         Stop-Process -Name $procName -Force -ErrorAction SilentlyContinue
     }
+    try {
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match 'mock_accelbyte\.py|SLiMECORE_P2P_Bridge\.(py|ps1)' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    } catch {}
     Start-Sleep -Milliseconds 600
 
     $updatedFiles = 0
@@ -148,8 +187,13 @@ try {
         & powershell -ExecutionPolicy Bypass -NoProfile -File $SetHeroScript $SavedHeroName | Out-Null
     }
 
-    # Record installed commit SHA
-    [System.IO.File]::WriteAllLines($VersionFile, @($RemoteSha, "Updated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"))
+    # Record installed commit SHA + BuildUtc timestamp for downgrade protection
+    $recordedUtc = if ($RemoteCommitUtc -gt [DateTime]::MinValue) { $RemoteCommitUtc.ToString("yyyy-MM-ddTHH:mm:ssZ") } else { (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") }
+    [System.IO.File]::WriteAllLines($VersionFile, @(
+        $RemoteSha,
+        "BuildUtc: $recordedUtc",
+        "Updated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+    ))
 
     Write-Host ""
     Write-Host "===============================================================================" -ForegroundColor Cyan

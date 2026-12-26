@@ -103,9 +103,10 @@ echo   [M] Scrimmage VS AI: Metropolitan Assault (Heavy Urban Combat - High VRAM
 echo   [S] Spectate AI vs AI Match (Pure Spectator - 6 AI Bots Fight, You Spectate)
 echo   [E] 24/7 Endless AI vs AI Stream Director (Infinite Spectator/Bot Matches + OBS)
 echo.
-echo   --- MULTIPLAYER ONLINE / LAN (WORK IN PROGRESS - STILL BEING WORKED ON) ---
-echo   [8] HOST Match - WIP (Pick or Generate a Room Code like SlimeCity)
-echo   [9] JOIN Friend's Match - WIP (Enter Friend's Room Code like SlimeCity)
+echo   --- MULTIPLAYER ONLINE / LAN (DOUBLE-CLICK P2P PLAYTEST) ---
+echo   [P] Launch NEW Online P2P Suite (Custom Name, Host/Join, SLIMECITY - Auto-Updates!)
+echo   [8] Quick HOST Match (CLI Room Code)
+echo   [9] Quick JOIN Friend's Match (CLI Room Code)
 echo.
 echo   --- DEBUG ^& ALL-BOT LAB (1-Click Test Modes) ---
 echo   [D] Mock Online 3v3 Scrimmage (Backend + Local UDP Relay + SyncBridge + 5 Bots)
@@ -122,12 +123,13 @@ echo   [0] Exit
 echo.
 echo ===============================================================================
 set "CHOICE="
-set /p "CHOICE=Select an option [A, M, S, E, H, D, B, F, R, K, 0-9, U, G, C]: "
+set /p "CHOICE=Select an option [P, A, M, S, E, H, D, B, F, R, K, 0-9, U, G, C]: "
 if not defined CHOICE goto MENU
 set "CHOICE=!CHOICE: =!"
 set "CHOICE=!CHOICE:[=!"
 set "CHOICE=!CHOICE:]=!"
 
+if /i "!CHOICE!"=="P" goto LAUNCH_P2P_SUITE
 if /i "!CHOICE!"=="U" goto RUN_UPDATER
 if /i "!CHOICE!"=="H" goto CHOOSE_HERO
 if /i "!CHOICE!"=="D" goto LAUNCH_MOCK_ONLINE
@@ -292,6 +294,10 @@ start "" "%EXE%" /Game/Maps/SET_MainMenu/MainMenu -game -windowed -noborder -Res
 exit /b
 
 :ENSURE_BACKEND
+:: Align DefaultEngine.ini to 127.0.0.1:8080 when using native SLiMECORE_Backend.exe
+if exist "!GAME_ROOT!GASShooter\Config\DefaultEngine.ini" (
+    powershell -NoProfile -Command "$p='!GAME_ROOT!GASShooter\Config\DefaultEngine.ini'; $t=[IO.File]::ReadAllText($p); if ($t.Contains('127.0.0.1:8088')) { [IO.File]::WriteAllText($p, $t.Replace('127.0.0.1:8088','127.0.0.1:8080')) }" >nul 2>&1
+)
 netstat -ano 2>nul | findstr /r /c:":8080 .*LISTENING" >nul
 if !ERRORLEVEL! EQU 0 goto :eof
 
@@ -487,7 +493,7 @@ if not defined CLEAN_HERO set "CLEAN_HERO=Basil"
 
 taskkill /f /im SLiMECORE_SyncBridge.exe >nul 2>&1
 if exist "!GAME_ROOT!SLiMECORE_SyncBridge.exe" (
-    start "SLiMECORE Room: !ROOM_CODE!" /min "!GAME_ROOT!SLiMECORE_SyncBridge.exe" --mode code --role host --room "!ROOM_CODE!" --name "%USERNAME%" --team 0 --hero "!CLEAN_HERO!" --dir "!SYNC_DIR!"
+    start "SLiMECORE Room: !ROOM_CODE!" /min "!GAME_ROOT!SLiMECORE_SyncBridge.exe" --mode code --role host --room "!ROOM_CODE!" --name "%USERNAME%" --team -1 --hero "!CLEAN_HERO!" --dir "!SYNC_DIR!"
     timeout /t 1 /nobreak >nul
 ) else (
     echo [WARN] SLiMECORE_SyncBridge.exe not found in !GAME_ROOT!
@@ -518,19 +524,15 @@ set /p "ROOM_CODE=Enter Friend's Room Code [Enter for !LAST_ROOM!]: "
 if not defined ROOM_CODE set "ROOM_CODE=!LAST_ROOM!"
 echo !ROOM_CODE!>"!SYNC_DIR!\last_room.txt"
 
-set "JOIN_TEAM=1"
-set /p "TEAM_IN=Choose Team [Enter for Team 2 (vs Host), 0 = Team 1 (Same team as Host)]: "
-if "!TEAM_IN!"=="0" set "JOIN_TEAM=0"
-
 echo.
-echo Connecting to Room: !ROOM_CODE! (Team !JOIN_TEAM!)...
+echo Connecting to Room: !ROOM_CODE! (Rules ^& Teams managed by Host in Main Menu)...
 
 for /f "tokens=1" %%h in ("!CURRENT_HERO!") do set "CLEAN_HERO=%%h"
 if not defined CLEAN_HERO set "CLEAN_HERO=Basil"
 
 taskkill /f /im SLiMECORE_SyncBridge.exe >nul 2>&1
 if exist "!GAME_ROOT!SLiMECORE_SyncBridge.exe" (
-    start "SLiMECORE Room: !ROOM_CODE!" /min "!GAME_ROOT!SLiMECORE_SyncBridge.exe" --mode code --role join --room "!ROOM_CODE!" --name "%USERNAME%" --team !JOIN_TEAM! --hero "!CLEAN_HERO!" --dir "!SYNC_DIR!"
+    start "SLiMECORE Room: !ROOM_CODE!" /min "!GAME_ROOT!SLiMECORE_SyncBridge.exe" --mode code --role join --room "!ROOM_CODE!" --name "%USERNAME%" --team -1 --hero "!CLEAN_HERO!" --dir "!SYNC_DIR!"
     timeout /t 1 /nobreak >nul
 ) else (
     echo [WARN] SLiMECORE_SyncBridge.exe not found in !GAME_ROOT!
@@ -541,6 +543,19 @@ set "SLIMECORE_SYNC_DIR=!SYNC_DIR!"
 echo Launching SLiMECORE Main Menu + 3D Lobby (Room: !ROOM_CODE!)...
 start "" "%EXE%" /Game/Maps/SET_MainMenu/MainMenu -game -windowed -noborder -ResX=1920 -ResY=1080 -nosteam
 exit /b
+
+:LAUNCH_P2P_SUITE
+if exist "!GAME_ROOT!Launch_SLiMECORE_P2P.bat" (
+    start "" "!GAME_ROOT!Launch_SLiMECORE_P2P.bat"
+    exit /b
+)
+if exist "%~dp0Launch_SLiMECORE_P2P.bat" (
+    start "" "%~dp0Launch_SLiMECORE_P2P.bat"
+    exit /b
+)
+echo [ERROR] Launch_SLiMECORE_P2P.bat not found! Press [U] to pull latest update from GitHub.
+pause
+goto MENU
 
 :LAUNCH_GUI
 if exist "!GAME_ROOT!CorehunterStudio.exe" (

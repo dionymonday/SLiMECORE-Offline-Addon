@@ -86,10 +86,9 @@ set "PNAME=%USERNAME%"
 set /p "PNAME_IN=Enter Your Player Name [Enter for !PNAME!]: "
 if defined PNAME_IN set "PNAME=!PNAME_IN!"
 
+:: Match rules, map & teams are controlled from the Host's in-game Main Menu Custom Lobby
 set "TEAM=-1"
-set /p "TEAM_IN=Choose Team [Enter for Auto-Balance, 0 = Team 1, 1 = Team 2]: "
-if "!TEAM_IN!"=="0" set "TEAM=0"
-if "!TEAM_IN!"=="1" set "TEAM=1"
+del /q /f "!GAME_ROOT!GASShooter\Saved\SaveGames\pending_solo_boot_travel.txt" >nul 2>&1
 
 :: Ensure offline mock backend is running on 8080
 tasklist /fi "imagename eq SLiMECORE_Backend.exe" 2>nul | findstr /i "SLiMECORE_Backend.exe" >nul
@@ -109,11 +108,9 @@ start "SLiMECORE Sync Bridge" /min "!BRIDGE!" --server "!SERVER_ADDR!" --room "!
 
 timeout /t 1 /nobreak >nul
 
-set "GAME_TEAM=0"
-if "!TEAM!"=="1" set "GAME_TEAM=1"
-echo Launching SLiMECORE Arena (Press F2 in-game to skip warmup, F7 for sync status)...
+echo Launching SLiMECORE Main Menu (Rules ^& Teams configured in Main Menu Lobby)...
 set "SLIMECORE_SYNC_DIR=!SYNC_DIR!"
-start "" "!EXE!" /Game/Maps/Assault/Meta_Assault_AI -game -windowed -ResX=1280 -ResY=720 -nosteam -ExecCmds="CHEAT_SetTeam !GAME_TEAM!; ResetIgnoreMoveInput; ResetIgnoreLookInput"
+start "" "!EXE!" /Game/Maps/SET_MainMenu/MainMenu -game -windowed -noborder -ResX=1920 -ResY=1080 -nosteam
 exit /b
 
 :DISABLE_SYNC

@@ -11,8 +11,12 @@ import hashlib
 import base64
 import struct
 import subprocess
+import uuid
 
-PORT = 8080
+PORT = 8088
+_LOBBY_LOCK = threading.Lock()
+_LOBBY_VERSION = 1
+_LAST_PATCHED_TEAMS = None
 LOG_FILE = 'state_capture_log.jsonl'
 LOG_LOCK = threading.Lock()
 REQUEST_TIMEOUT = 10.0
@@ -226,6 +230,273 @@ def _get_player_display_name():
     except Exception:
         pass
     return "CoreHunter"
+
+
+def _get_online_sync_directory():
+    save_dir = _get_save_directory()
+    parent = os.path.dirname(save_dir)
+    sync_dir = os.path.join(parent, "OnlineSync")
+    try:
+        os.makedirs(sync_dir, exist_ok=True)
+    except Exception:
+        pass
+    return sync_dir
+
+
+def _get_online_sync_status():
+    enabled = False
+    room_code = "SLIMECITY"
+    team = -1
+    is_host = True
+    client_id = "0000000001"
+    player_name = ""
+    sync_dir = _get_online_sync_directory()
+    cfg_path = os.path.join(sync_dir, "sync_config.txt")
+    try:
+        if os.path.exists(cfg_path):
+            with open(cfg_path, 'r', encoding='utf-8', errors='replace') as f:
+                for raw in f:
+                    if '=' not in raw:
+                        continue
+                    k, v = raw.split('=', 1)
+                    k = k.strip()
+                    v = v.strip()
+                    if k == "ENABLED" and v == "1":
+                        enabled = True
+                    elif k == "ROOM" and v:
+                        room_code = v.upper()
+                    elif k == "TEAM":
+                        try:
+                            team = int(v)
+                        except ValueError:
+                            team = -1
+                    elif k == "ROLE":
+                        is_host = (v.upper() != "JOIN")
+                    elif k == "CLIENT_ID" and v:
+                        client_id = v
+                    elif k == "PLAYER_NAME" and v:
+                        player_name = v
+    except Exception:
+        pass
+    meta_path = os.path.join(sync_dir, "local_meta.txt")
+    try:
+        if enabled and os.path.exists(meta_path):
+            with open(meta_path, 'r', encoding='utf-8', errors='replace') as mf:
+                for raw in mf:
+                    if '=' not in raw:
+                        continue
+                    k, v = raw.split('=', 1)
+                    if k.strip() == "TEAM":
+                        t = int(v.strip())
+                        if t in (0, 1, 2):
+                            team = t
+    except Exception:
+        pass
+    return {
+        "enabled": enabled,
+        "room": room_code,
+        "team": team,
+        "is_host": is_host,
+        "client_id": client_id,
+        "player_name": player_name,
+    }
+
+
+def _get_effective_local_display_name():
+    st = _get_online_sync_status()
+    if st["enabled"] and st["player_name"]:
+        return st["player_name"]
+    return _get_player_display_name()
+
+
+def _get_online_sync_peers_and_names():
+    """Return (local_display, local_tag, disambiguated_peers_list)."""
+    st = _get_online_sync_status()
+    base_local = st["player_name"] if (st["enabled"] and st["player_name"]) else _get_player_display_name()
+    local_tag = (st["client_id"] or "0001")[:4].upper()
+    peers = []
+    if st["enabled"]:
+        roster_path = os.path.join(_get_online_sync_directory(), "lobby_roster.txt")
+        try:
+            if os.path.exists(roster_path) and (time.time() - os.path.getmtime(roster_path)) <= 12.0:
+                with open(roster_path, 'r', encoding='utf-8', errors='replace') as rf:
+                    for line in rf:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        parts = line.split('|')
+                        if len(parts) >= 4 and len(parts[0]) == 32:
+                            try:
+                                pt = int(parts[2])
+                            except ValueError:
+                                pt = -1
+                            uid = parts[0]
+                            raw_name = parts[1].strip() or "Player"
+                            peer_tag = uid[22:26].upper()
+                            peers.append({
+                                "userId": uid,
+                                "rawName": raw_name,
+                                "tag": peer_tag,
+                                "team": pt,
+                                "hero": parts[3].strip() or "Basil",
+                                "isHost": (len(parts) >= 5 and parts[4].strip() == "1"),
+                            })
+        except Exception:
+            pass
+
+    counts = {}
+    low_local = base_local.strip().lower()
+    counts[low_local] = counts.get(low_local, 0) + 1
+    for p in peers:
+        lk = p["rawName"].lower()
+        counts[lk] = counts.get(lk, 0) + 1
+
+    local_display = f"{base_local} #{local_tag}" if counts.get(low_local, 0) > 1 else base_local
+    for p in peers:
+        lk = p["rawName"].lower()
+        p["displayName"] = f"{p['rawName']} #{p['tag']}" if counts.get(lk, 0) > 1 else p["rawName"]
+
+    return local_display, local_tag, peers, st
+
+
+def _build_dynamic_lobby_session_obj():
+    global _LOBBY_VERSION
+    _, _, peers, st = _get_online_sync_peers_and_names()
+    room = st["room"] or "SLIMECITY"
+    my_team = st["team"]
+    my_is_host = st["is_host"]
+
+    leader_id = "00000000000000000000000000000001"
+    if not my_is_host:
+        for p in peers:
+            if p["isHost"]:
+                leader_id = p["userId"]
+                break
+
+    team0_ids = []
+    team1_ids = []
+    if my_team == 1:
+        team1_ids.append("00000000000000000000000000000001")
+    else:
+        team0_ids.append("00000000000000000000000000000001")
+
+    members = [{"id": "00000000000000000000000000000001", "status": "JOINED", "statusV2": "JOINED"}]
+    for p in peers:
+        if p["team"] == 2:
+            continue
+        members.append({"id": p["userId"], "status": "JOINED", "statusV2": "JOINED"})
+        if p["team"] == 1:
+            team1_ids.append(p["userId"])
+        elif p["team"] == 0:
+            team0_ids.append(p["userId"])
+        else:
+            if len(team1_ids) < len(team0_ids):
+                team1_ids.append(p["userId"])
+            else:
+                team0_ids.append(p["userId"])
+
+    def _make_team(ids, tid_str):
+        parties = []
+        for uid in ids:
+            pid = "00000000000000000000000000000003" if uid == "00000000000000000000000000000001" else ("0000000000000000000009" + uid[22:])
+            parties.append({"partyID": pid, "userIDs": [uid]})
+        return {"teamID": tid_str, "parties": parties, "userIDs": list(ids)}
+
+    teams_obj = [_make_team(team0_ids, "0"), _make_team(team1_ids, "1")]
+    with _LOBBY_LOCK:
+        patched = _LAST_PATCHED_TEAMS
+        ver = _LOBBY_VERSION
+    if isinstance(patched, list) and patched:
+        patched_str = json.dumps(patched)
+        all_present = ("00000000000000000000000000000001" in patched_str)
+        for p in peers:
+            if p["team"] != 2 and p["userId"] not in patched_str:
+                all_present = False
+                break
+        if all_present:
+            teams_obj = patched
+
+    return {
+        "id": "00000000000000000000000000000006",
+        "namespace": "genpop",
+        "isActive": True,
+        "version": ver,
+        "status": "ACTIVE",
+        "statusV2": "ACTIVE",
+        "leaderID": leader_id,
+        "attributes": {"SESSION_NAME": room, "SERVER_NAME": room, "RoomCode": room},
+        "members": members,
+        "configuration": {
+            "name": "LobbySession",
+            "type": "NONE",
+            "minPlayers": 1,
+            "maxPlayers": 6,
+            "joinability": "OPEN",
+            "inviteTimeout": 60,
+            "inactiveTimeout": 600,
+        },
+        "teams": teams_obj,
+        "data": [],
+    }
+
+
+def _broadcast_lobby_session_update():
+    try:
+        sess_json = json.dumps(_build_dynamic_lobby_session_obj())
+        b64 = base64.b64encode(sess_json.encode("utf-8")).decode("ascii")
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        msg = (
+            "type: messageSessionNotif\n"
+            "topic: OnSessionUpdated\n"
+            "from: session\n"
+            f"id: {uuid.uuid4().hex}\n"
+            f"payload: {b64}\n"
+            f"sentAt: {now_iso}"
+        )
+        frame = _ws_encode_frame(msg.encode("utf-8"), opcode=0x1)
+        with _WS_LOCK:
+            dead = []
+            for ws in _ACTIVE_WS_CLIENTS:
+                try:
+                    ws.sendall(frame)
+                except Exception:
+                    dead.append(ws)
+            for ws in dead:
+                if ws in _ACTIVE_WS_CLIENTS:
+                    _ACTIVE_WS_CLIENTS.remove(ws)
+    except Exception:
+        pass
+
+
+def _start_lobby_roster_watcher():
+    def _watch():
+        global _LOBBY_VERSION
+        last_sig = None
+        while True:
+            time.sleep(1.0)
+            try:
+                sync_dir = _get_online_sync_directory()
+                roster_p = os.path.join(sync_dir, "lobby_roster.txt")
+                cfg_p = os.path.join(sync_dir, "sync_config.txt")
+                r_txt = ""
+                if os.path.exists(roster_p) and (time.time() - os.path.getmtime(roster_p)) <= 12.0:
+                    with open(roster_p, "r", encoding="utf-8", errors="replace") as rf:
+                        r_txt = rf.read()
+                c_txt = ""
+                if os.path.exists(cfg_p):
+                    with open(cfg_p, "r", encoding="utf-8", errors="replace") as cf:
+                        c_txt = cf.read()
+                sig = f"{c_txt}||{r_txt}"
+                if last_sig is not None and sig != last_sig:
+                    with _LOBBY_LOCK:
+                        _LOBBY_VERSION += 1
+                    _broadcast_lobby_session_update()
+                last_sig = sig
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_watch, daemon=True)
+    t.start()
 
 
 def _try_serve_static_asset(raw_url):
@@ -468,8 +739,20 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(content_bytes)
                     return
 
-            # 1. Favicon
-            if lower_path.split('?')[0] == '/favicon.ico':
+            # 1. Favicon & SLiMECORE Mock Health Probe
+            clean_qpath = lower_path.split('?')[0]
+            if clean_qpath == '/slimecore/healthz':
+                _, _, peers, st = _get_online_sync_peers_and_names()
+                self._send_json({
+                    "ok": True,
+                    "service": "slimecore_mock_accelbyte",
+                    "port": PORT,
+                    "room": st["room"],
+                    "syncEnabled": st["enabled"],
+                    "peerCount": len(peers),
+                })
+                return
+            if clean_qpath == '/favicon.ico':
                 self.send_response(200)
                 self.send_header('Content-Type', 'image/x-icon')
                 self.send_header('Access-Control-Allow-Origin', '*')
@@ -601,7 +884,7 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
 
             # 7. OAuth / Token
             if 'oauth' in lower_path or 'token' in lower_path:
-                p_name = _get_player_display_name()
+                p_name, _, _, _ = _get_online_sync_peers_and_names()
                 self._send_json({
                     "access_token": "mock_offline_access_token_abc123",
                     "refresh_token": "mock_offline_refresh_token_abc123",
@@ -654,8 +937,8 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                                 custom_obj = json.loads(saved)
                         except Exception:
                             custom_obj = {}
-                    p_name = _get_player_display_name()
-                    self._send_json([{
+                    p_name, _, peers, _ = _get_online_sync_peers_and_names()
+                    profiles = [{
                         "userId": "00000000000000000000000000000001",
                         "namespace": "genpop",
                         "language": "en",
@@ -663,7 +946,18 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                         "userStatus": "ONLINE",
                         "displayName": p_name,
                         "customAttributes": custom_obj
-                    }])
+                    }]
+                    for idx, rp in enumerate(peers, start=2):
+                        profiles.append({
+                            "userId": rp["userId"],
+                            "namespace": "genpop",
+                            "language": "en",
+                            "publicId": f"CORE{idx:02d}",
+                            "userStatus": "ONLINE",
+                            "displayName": rp["displayName"],
+                            "customAttributes": {}
+                        })
+                    self._send_json(profiles)
                 return
 
             # 10. User / Session Attributes (MUST precede session & users/me)
@@ -688,9 +982,16 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
 
             # 12. Game Sessions
             if 'session' in lower_path or 'gamesession' in lower_path:
+                global _LAST_PATCHED_TEAMS, _LOBBY_VERSION
                 clean_sess_path = lower_path.split('?')[0].rstrip('/')
-                if (method == 'GET' and 'users/me/gamesessions' in lower_path) or (method == 'POST' and clean_sess_path.endswith('/gamesessions')):
+                if method == 'GET' and 'users/me/gamesessions' in lower_path:
                     self._send_json({"data": []})
+                elif method == 'POST' and clean_sess_path.endswith('/gamesessions'):
+                    st = _get_online_sync_status()
+                    if st["enabled"]:
+                        self._send_json({"data": [_build_dynamic_lobby_session_obj()], "paging": {}})
+                    else:
+                        self._send_json({"data": [], "paging": {}})
                 else:
                     body_lower = body.lower()
                     cfg_name = ""
@@ -699,7 +1000,7 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                         cfg_name = str(parsed_body.get("configurationName", "")).lower()
                     except Exception:
                         parsed_body = {}
-                    is_lobby_session = ('lobby' in cfg_name) or (method == 'PATCH' and '00000000000000000000000000000006' in lower_path)
+                    is_lobby_session = ('lobby' in cfg_name) or ('00000000000000000000000000000006' in lower_path)
                     ds_server = {
                         "ip": "127.0.0.1",
                         "port": 7777,
@@ -713,25 +1014,16 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                         "is_override_game_version": False
                     }
                     if is_lobby_session:
-                        self._send_json({
-                            "id": "00000000000000000000000000000006",
-                            "namespace": "genpop",
-                            "status": "ACTIVE",
-                            "statusV2": "ACTIVE",
-                            "leaderID": "00000000000000000000000000000001",
-                            "members": [{"id": "00000000000000000000000000000001", "status": "JOINED", "statusV2": "JOINED"}],
-                            "configuration": {
-                                "name": "LobbySession",
-                                "type": "NONE",
-                                "minPlayers": 1,
-                                "maxPlayers": 6,
-                                "joinability": "OPEN",
-                                "inviteTimeout": 60,
-                                "inactiveTimeout": 600
-                            },
-                            "teams": [{"parties": [{"partyID": "00000000000000000000000000000003", "userIDs": ["00000000000000000000000000000001"]}], "userIDs": ["00000000000000000000000000000001"]}],
-                            "data": []
-                        })
+                        if method == 'POST' and not clean_sess_path.endswith('/join'):
+                            with _LOBBY_LOCK:
+                                _LAST_PATCHED_TEAMS = None
+                                _LOBBY_VERSION = 1
+                        elif method == 'PATCH' and isinstance(parsed_body, dict) and isinstance(parsed_body.get("teams"), list):
+                            with _LOBBY_LOCK:
+                                _LAST_PATCHED_TEAMS = parsed_body["teams"]
+                                _LOBBY_VERSION += 1
+                            _broadcast_lobby_session_update()
+                        self._send_json(_build_dynamic_lobby_session_obj())
                     else:
                         if method == 'POST' and clean_sess_path.endswith('/gamesession'):
                             map_path = "/Game/Maps/Assault/Meta_Assault_AI"
@@ -804,7 +1096,7 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                 and 'gamesessions' not in lower_path
                 and method == 'GET'
             ):
-                p_name = _get_player_display_name()
+                p_name, _, _, _ = _get_online_sync_peers_and_names()
                 self._send_json({
                     "userId": "00000000000000000000000000000001",
                     "displayName": p_name,
@@ -835,14 +1127,55 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
 
             # 16. Platforms
             if 'platforms' in lower_path:
-                self._send_json({
-                    "userIds": {
-                        "00000000000000000000000000000001": {
-                            "justice": "00000000000000000000000000000001",
-                            "steam": "76561198000000001"
-                        }
+                local_name, local_tag, peers, _ = _get_online_sync_peers_and_names()
+                data_list = [{
+                    "userId": "00000000000000000000000000000001",
+                    "displayName": local_name,
+                    "uniqueDisplayName": f"{local_name}#{local_tag}",
+                    "username": local_name,
+                    "platformId": "steam",
+                    "platformName": "steam",
+                    "platformUserId": "76561198000000001",
+                    "platformDisplayName": local_name,
+                    "platformInfos": [{
+                        "platformName": "steam",
+                        "platformId": "steam",
+                        "platformUserId": "76561198000000001",
+                        "platformDisplayName": local_name,
+                        "linkedAt": "2026-10-25T00:00:00Z",
+                    }],
+                }]
+                user_ids = {
+                    "00000000000000000000000000000001": {
+                        "justice": "00000000000000000000000000000001",
+                        "steam": "76561198000000001",
                     }
-                })
+                }
+                for idx, rp in enumerate(peers, start=2):
+                    steam_id = f"765611980000000{idx:02d}"
+                    p_disp = rp["displayName"]
+                    data_list.append({
+                        "userId": rp["userId"],
+                        "displayName": p_disp,
+                        "uniqueDisplayName": f"{rp['rawName']}#{rp['tag']}",
+                        "username": p_disp,
+                        "platformId": "steam",
+                        "platformName": "steam",
+                        "platformUserId": steam_id,
+                        "platformDisplayName": p_disp,
+                        "platformInfos": [{
+                            "platformName": "steam",
+                            "platformId": "steam",
+                            "platformUserId": steam_id,
+                            "platformDisplayName": p_disp,
+                            "linkedAt": "2026-10-25T00:00:00Z",
+                        }],
+                    })
+                    user_ids[rp["userId"]] = {
+                        "justice": rp["userId"],
+                        "steam": steam_id,
+                    }
+                self._send_json({"data": data_list, "userIds": user_ids})
                 return
 
             # 17. UGC / Hero Builds
@@ -1040,12 +1373,26 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    for idx, arg in enumerate(sys.argv[1:]):
+        if arg == '--port' and idx + 2 <= len(sys.argv) - 1:
+            try:
+                PORT = int(sys.argv[idx + 2])
+            except ValueError:
+                pass
+        elif arg.startswith('--port='):
+            try:
+                PORT = int(arg.split('=', 1)[1])
+            except ValueError:
+                pass
+
+    _start_lobby_roster_watcher()
+
     class ThreadingTCPServer(socketserver.ThreadingTCPServer):
         allow_reuse_address = True
         daemon_threads = True
 
-    with ThreadingTCPServer(("", PORT), AccelByteMockHandler) as httpd:
-        print(f"Mock AccelByte Server listening on port {PORT}...")
+    with ThreadingTCPServer(("127.0.0.1", PORT), AccelByteMockHandler) as httpd:
+        print(f"Mock AccelByte Server listening on http://127.0.0.1:{PORT}...", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
