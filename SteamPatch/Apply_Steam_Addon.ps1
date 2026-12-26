@@ -9,6 +9,14 @@ param (
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = 'SilentlyContinue'
+
+if (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
+    if ($TargetDir -match '(?i)\s+-PatchOnly\b') { $PatchOnly = $true }
+    if ($TargetDir -match '(?i)\s+-NoPrompt\b')  { $NoPrompt  = $true }
+    $TargetDir = ($TargetDir -replace '\s+-(PatchOnly|NoPrompt)\b.*$', '')
+    $TargetDir = $TargetDir.Replace('"', '').Trim().TrimEnd('\', '/')
+}
 
 $PatchDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AddonRoot = Split-Path -Parent $PatchDir

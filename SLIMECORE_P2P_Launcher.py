@@ -1048,8 +1048,9 @@ class SLiMECOREP2PLauncherUI:
         if not os.path.exists(updater):
             messagebox.showwarning("Auto-Updater Missing", f"Could not find Update_SLiMECORE_Addon.ps1 at:\n{UPDATER_PS1}")
             return
+        clean_root = GAME_ROOT.rstrip("\\/")
         res = subprocess.run(
-            ["powershell.exe", "-ExecutionPolicy", "Bypass", "-NoProfile", "-File", updater, "-TargetDir", GAME_ROOT],
+            ["powershell.exe", "-ExecutionPolicy", "Bypass", "-NoProfile", "-File", updater, "-TargetDir", clean_root, "-CooldownMinutes", "0"],
             cwd=GAME_ROOT,
         )
         if res.returncode == 10:
@@ -1159,6 +1160,7 @@ def main():
     ap.add_argument("--cli", action="store_true", help="Use terminal prompts instead of Tkinter GUI")
     ap.add_argument("--dry-run", action="store_true", help="Validate config + mock backend health without spawning game binary")
     ap.add_argument("--skip-autoupdate", action="store_true", help="Internal flag set after auto-updater self-restart")
+    ap.add_argument("--check-update", action="store_true", help="Handled by .bat wrapper to force startup update check")
     ap.add_argument("--hero", "--character", dest="hero", default="", help="Character key or name from roster")
     ap.add_argument("--name", default="", help="Player nickname (validated, never blank)")
     ap.add_argument("--mode", default="", help="Launch mode: online or offline")

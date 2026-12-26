@@ -16,7 +16,19 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = 'SilentlyContinue'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+if (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
+    if ($TargetDir -match '(?i)\s+-AddonOnly\b')             { $AddonOnly = $true }
+    if ($TargetDir -match '(?i)\s+-NoDesktopShortcut\b')     { $NoDesktopShortcut = $true }
+    if ($TargetDir -match '(?i)\s+-CreateDesktopShortcut\b') { $CreateDesktopShortcut = $true }
+    if ($TargetDir -match '(?i)\s+-NoPrompt\b')              { $NoPrompt = $true }
+    $TargetDir = ($TargetDir -replace '\s+-(SourceDir|AddonOnly|NoDesktopShortcut|CreateDesktopShortcut|NoPrompt)\b.*$', '').Replace('"', '').Trim().TrimEnd('\', '/')
+}
+if (-not [string]::IsNullOrWhiteSpace($SourceDir)) {
+    $SourceDir = ($SourceDir -replace '\s+-(TargetDir|AddonOnly|NoDesktopShortcut|CreateDesktopShortcut|NoPrompt)\b.*$', '').Replace('"', '').Trim().TrimEnd('\', '/')
+}
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 

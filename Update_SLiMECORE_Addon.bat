@@ -26,9 +26,10 @@ if not defined UPDATER_PS1 (
 )
 
 if defined TARGET_DIR (
-    powershell.exe -ExecutionPolicy Bypass -NoProfile -File "!UPDATER_PS1!" -TargetDir "!TARGET_DIR!" %*
+    if "!TARGET_DIR:~-1!"=="\" set "TARGET_DIR=!TARGET_DIR:~0,-1!"
+    powershell.exe -ExecutionPolicy Bypass -NoProfile -File "!UPDATER_PS1!" -TargetDir "!TARGET_DIR!" -CooldownMinutes 0 %*
 ) else (
-    powershell.exe -ExecutionPolicy Bypass -NoProfile -File "!UPDATER_PS1!" %*
+    powershell.exe -ExecutionPolicy Bypass -NoProfile -File "!UPDATER_PS1!" -CooldownMinutes 0 %*
 )
 set "RC=!ERRORLEVEL!"
 echo.

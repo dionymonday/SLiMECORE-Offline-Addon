@@ -15,6 +15,12 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
+$ProgressPreference = 'SilentlyContinue'
+if (-not [string]::IsNullOrWhiteSpace($GameRoot)) {
+    if ($GameRoot -match '(?i)\s+-DryRun\b') { $DryRun = $true }
+    $GameRoot = ($GameRoot -replace '\s+-(DryRun|Hero|Name|Mode|Role|Room|Target)\b.*$', '')
+    $GameRoot = $GameRoot.Replace('"', '').Trim().TrimEnd('\', '/')
+}
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
@@ -514,7 +520,8 @@ $BtnUpdate.Add_Click({
         [System.Windows.Forms.MessageBox]::Show("Updater script not found at:`n$UpdaterPs1", "Updater Missing") | Out-Null
         return
     }
-    $p = Start-Process -FilePath "powershell.exe" -ArgumentList "-ExecutionPolicy Bypass -NoProfile -File `"$UpdaterPs1`" -TargetDir `"$GameRoot`"" -PassThru -Wait
+    $cleanRoot = $GameRoot.TrimEnd('\', '/')
+    $p = Start-Process -FilePath "powershell.exe" -ArgumentList "-ExecutionPolicy Bypass -NoProfile -File `"$UpdaterPs1`" -TargetDir `"$cleanRoot`" -CooldownMinutes 0" -PassThru -Wait
     if ($p.ExitCode -eq 10) {
         [System.Windows.Forms.MessageBox]::Show("Update installed! Restarting launcher with latest build...", "SLiMECORE Auto-Updater") | Out-Null
         Start-Process -FilePath "powershell.exe" -ArgumentList "-WindowStyle Hidden -ExecutionPolicy Bypass -NoProfile -File `"$PSCommandPath`" -GameRoot `"$GameRoot`""

@@ -42,11 +42,12 @@ Play **SLiMECORE** (`SLIMECORE Playtest`) **Online P2P with Friends** (via Room 
 
 ---
 
-### Method B: Manual Drop-In Setup
+### Method B: Manual Drop-In / 2nd-PC Portable Setup
 
-1. Open Steam → Right-click **`SLIMECORE Playtest`** → **Manage** → **Browse local files**.
-2. Extract/copy all files and folders from this add-on directly into your **`SLIMECORE Playtest`** folder (choose **Replace files** when prompted for `GASShooter\Config` / `GASShooter\Content`).
-3. Double-click **`Install_Steam_Addon.bat`** (or simply run **`Launch_SLiMECORE_P2P.bat`** / **`Launch_SLiMECORE_Offline.bat`**, which automatically apply the first-time `.exe` offline patch if `.orig` does not exist yet!).
+1. **For Steam Installs:** Open Steam → Right-click **`SLIMECORE Playtest`** → **Manage** → **Browse local files**, and extract/copy all files from this add-on directly into **`SLIMECORE Playtest`**.
+2. **For Portable 2nd-PC Copies:** Copy your **`SLIMECORE Playtest`** folder onto the second PC.
+3. Double-click **`Setup_SLiMECORE_Node.bat`** once (verifies all 10 readiness checks, mints a fresh non-colliding Peer ID on PC #2, stamps local SHA-256 update hashes, and creates **`PLAY_THE_GAME.bat`** + **`HOW_TO_PLAY.txt`** + **`Play SLiMECORE`** Desktop shortcut).
+4. Anytime you want to play, double-click **`PLAY_THE_GAME.bat`**!
 
 ---
 
@@ -54,7 +55,7 @@ Play **SLiMECORE** (`SLIMECORE Playtest`) **Online P2P with Friends** (via Room 
 
 Whenever new fixes, maps, mods, or features are pushed to this GitHub repository, players receive them **automatically** without needing Git or Python installed — and **never re-download files they already have**:
 
-- **Smart Pre-Download Check:** Opening **`PLAY_THE_GAME.bat`** (`SLiMECORE_P2P.bat`) verifies your local `addon_version.txt`, `SteamPatch/addon_manifest.json` SHA-256 hashes, and remote Git blob hashes **before** downloading anything. If your build is already current (or offline), it skips the download completely in `<1s` and never drops stray files into your `Downloads` folder!
+- **Instant Zero-Wait Launch When Installed:** Once installed, double-clicking **`PLAY_THE_GAME.bat`** (`SLiMECORE_P2P.bat`) checks your local `addon_version.txt` + `SteamPatch/addon_manifest.json` and opens the launcher **instantly (`0s` wait)** without nagging or re-downloading on every launch, and never drops stray files into `Downloads`!
 - **1-Click Manual Update Anytime:**
   - Click **`CHECK UPDATE`** right inside **`PLAY_THE_GAME.bat`** / **`SLiMECORE_P2P.bat`**, **or**
   - Press **`[U]`** inside `Launch_SLiMECORE_Offline.bat`, **or**
@@ -131,19 +132,19 @@ Select any character right at **Step 1** of **`PLAY_THE_GAME.bat`** (`SLiMECORE_
 
 ## 🌐 Playing With Friends (Online P2P Playtest — Ready to Test!)
 
-> **🧪 Online P2P Playtest Build:** Double-click **`Launch_SLiMECORE_P2P.bat`** (or use the **`SLiMECORE Online P2P`** Desktop shortcut / Option **`[P]`** in `Launch_SLiMECORE_Offline.bat`). Both you and your friends automatically pull the latest P2P build from GitHub on startup — **zero Python or Git install required**!
+> **🧪 Online P2P & Offline Unified Build:** Double-click **`PLAY_THE_GAME.bat`** (or **`SLiMECORE_P2P.bat`** / the **`Play SLiMECORE`** Desktop shortcut). Works out-of-the-box on Windows 10/11 — **zero Python or Git install required**!
 
-1. **Everyone — Verify Build & Launch:**
-   - Double-click **`Launch_SLiMECORE_P2P.bat`** (if upgrading from an older version, run **`Update_SLiMECORE_Addon.bat`** once first).
-   - Check the top banner to confirm everyone shows the same **`GitHub Build`** short-SHA (click **`CHECK UPDATE`** anytime to sync).
-2. **Host Setup:**
-   - Enter your **Player Display Name** (saved as your default for future launches; duplicate names across players are automatically disambiguated via `#TAG` Peer IDs).
-   - Select **`HOST Match`**, type a **Special Room Code** (e.g. **`SLIMECITY`** — spaces/casing are normalized automatically and copied to your clipboard), and click **`LAUNCH TO MAIN MENU`**.
+1. **Everyone — Open Launcher & Pick Character:**
+   - Double-click **`PLAY_THE_GAME.bat`** (click **`CHECK UPDATE`** once if anyone is upgrading from an older build so everyone matches the same **`Build`** short-SHA in the header).
+   - **Step 1:** Choose your **Character** from the 18-hero roster dropdown at the very top.
+   - **Step 2:** Enter your **Player Nickname** (saved automatically; duplicate names across players are disambiguated via `#TAG` Peer IDs).
+2. **Host Setup (Step 3 → Step 4):**
+   - Select **`ONLINE P2P`** → **`HOST Match`**, type a **Room Code** (e.g. **`SLIMECITY`** — spaces/casing are normalized automatically and copied to your clipboard), and click **`4. LAUNCH SLiMECORE (ONLINE P2P)`**.
    - Inside the **Main Menu**, open **Custom Lobby**, wait for your friends to appear in the lobby roster, configure map/teams, and click **PLAY** *(or press **`F6`** in the Main Menu to quick-start the PvP Arena and broadcast travel to everyone in your Room Code)*.
-3. **Friend (`Join`) Setup:**
-   - Enter your **Player Display Name** and select **`JOIN Match`**.
+3. **Friend (`Join`) Setup (Step 3 → Step 4):**
+   - Select **`ONLINE P2P`** → **`JOIN Match`**.
    - **Host Target:** Leave set to **`AUTO`** for zero-IP discovery (automatically tries LAN Multicast `:7778` + Internet NAT Room Relay `:1883`), **or** enter the Host's direct endpoint (`HostIP:7779`) if using VPN / port-forwarding / `playit.gg`.
-   - Enter the exact same **Room Code** (**`SLIMECITY`**) and click **`LAUNCH TO MAIN MENU`**.
+   - Enter the exact same **Room Code** (**`SLIMECITY`**) and click **`4. LAUNCH SLiMECORE (ONLINE P2P)`**.
    - When the Host starts the match, your game automatically travels into the arena with them!
 4. **In-Match Buy Phase & Sync Controls:**
    - **Buy Phase / Item Shop:** Stays open on load (no forced early skip) so everyone can shop and press **`X`** to Ready Up, or the **Host** can press **`F2`** to sync-skip warmup for the whole room.

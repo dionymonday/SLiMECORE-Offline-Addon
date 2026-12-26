@@ -10,8 +10,19 @@ param (
     [switch]$AutoStartup,
     [switch]$Force,
     [switch]$CheckOnly,
-    [int]$CooldownMinutes = 10
+    [int]$CooldownMinutes = 1440
 )
+
+$ProgressPreference = 'SilentlyContinue'
+
+# Guard against Windows cmd.exe trailing-backslash quote escaping (-TargetDir "C:\Path\" -AutoStartup)
+if (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
+    if ($TargetDir -match '(?i)\s+-AutoStartup\b') { $AutoStartup = $true }
+    if ($TargetDir -match '(?i)\s+-Force\b')       { $Force       = $true }
+    if ($TargetDir -match '(?i)\s+-CheckOnly\b')   { $CheckOnly   = $true }
+    $TargetDir = ($TargetDir -replace '\s+-(AutoStartup|Force|CheckOnly|CooldownMinutes)\b.*$', '')
+    $TargetDir = $TargetDir.Replace('"', '').Trim().TrimEnd('\', '/')
+}
 
 $RepoOwner = "dionymonday"
 $RepoName  = "SLiMECORE-Offline-Addon"
@@ -37,16 +48,21 @@ $ZipUrl    = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/$Branch
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AddonRoot = Split-Path -Parent $ScriptDir
 
-if ([string]::IsNullOrWhiteSpace($TargetDir)) {
-    if (Test-Path (Join-Path $AddonRoot "GASShooter")) {
+if ([string]::IsNullOrWhiteSpace($TargetDir) -or (-not (Test-Path -LiteralPath $TargetDir))) {
+    if (Test-Path -LiteralPath (Join-Path $AddonRoot "GASShooter")) {
         $TargetDir = $AddonRoot
-    } elseif (Test-Path (Join-Path $ScriptDir "GASShooter")) {
+    } elseif (Test-Path -LiteralPath (Join-Path $ScriptDir "GASShooter")) {
         $TargetDir = $ScriptDir
     } else {
         $TargetDir = $AddonRoot
     }
 }
-$TargetDir = (Resolve-Path -LiteralPath $TargetDir).Path.TrimEnd('\')
+$resolvedTarget = Resolve-Path -LiteralPath $TargetDir -ErrorAction SilentlyContinue
+if ($resolvedTarget) {
+    $TargetDir = $resolvedTarget.Path.TrimEnd('\')
+} else {
+    $TargetDir = $AddonRoot.TrimEnd('\')
+}
 
 $SaveDir = Join-Path $TargetDir "GASShooter\Saved\SaveGames"
 if (-not (Test-Path -LiteralPath $SaveDir)) {

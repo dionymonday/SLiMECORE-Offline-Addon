@@ -19,6 +19,8 @@ if exist "%~dp0GASShooter\Binaries\Win64\GASShooterClient-Win64-Test.exe" (
     exit /b
 )
 
+set "GAME_ROOT_CLEAN=!GAME_ROOT!"
+if "!GAME_ROOT_CLEAN:~-1!"=="\" set "GAME_ROOT_CLEAN=!GAME_ROOT_CLEAN:~0,-1!"
 set "BIN_DIR=!GAME_ROOT!GASShooter\Binaries\Win64"
 set "EXE=!BIN_DIR!\GASShooterClient-Win64-Test.exe"
 
@@ -26,20 +28,23 @@ set "EXE=!BIN_DIR!\GASShooterClient-Win64-Test.exe"
 if not exist "!EXE!.orig" (
     if exist "%~dp0SteamPatch\Apply_Steam_Addon.ps1" (
         echo [First-Time Setup] Applying SLiMECORE Offline Steam Binary Patch...
-        powershell -ExecutionPolicy Bypass -NoProfile -File "%~dp0SteamPatch\Apply_Steam_Addon.ps1" -TargetDir "!GAME_ROOT!" -PatchOnly
+        powershell -ExecutionPolicy Bypass -NoProfile -File "%~dp0SteamPatch\Apply_Steam_Addon.ps1" -TargetDir "!GAME_ROOT_CLEAN!" -PatchOnly
     )
 )
 
-:: Automatic GitHub Update Check (skips instantly if offline or already up to date)
+:: Smart Skip-If-Current Update Check (skips completely if local version & manifest already exist)
 if /i not "%~1"=="--skip-autoupdate" (
-    if exist "!GAME_ROOT!SteamPatch\Update_SLiMECORE_Addon.ps1" (
-        powershell -ExecutionPolicy Bypass -NoProfile -File "!GAME_ROOT!SteamPatch\Update_SLiMECORE_Addon.ps1" -TargetDir "!GAME_ROOT!" -AutoStartup
-        if !ERRORLEVEL! EQU 10 (
-            echo [Auto-Updater] Restarting launcher with latest update...
-            start "" "%~f0" --skip-autoupdate
-            exit /b
+    if not exist "!GAME_ROOT!SteamPatch\addon_manifest.json" (
+        if exist "!GAME_ROOT!SteamPatch\Update_SLiMECORE_Addon.ps1" (
+            powershell -ExecutionPolicy Bypass -NoProfile -File "!GAME_ROOT!SteamPatch\Update_SLiMECORE_Addon.ps1" -TargetDir "!GAME_ROOT_CLEAN!" -AutoStartup
+            if !ERRORLEVEL! EQU 10 (
+                echo [Auto-Updater] Restarting launcher with latest update...
+                start "" "%~f0" --skip-autoupdate
+                exit /b
+            )
         )
     )
+)
 )
 
 :: Ensure SLiMECORE Offline Backend is running on port 8080 (prefer mock_accelbyte.py)
@@ -649,7 +654,7 @@ goto MENU
 :RUN_UPDATER
 cls
 if exist "!GAME_ROOT!SteamPatch\Update_SLiMECORE_Addon.ps1" (
-    powershell -ExecutionPolicy Bypass -NoProfile -File "!GAME_ROOT!SteamPatch\Update_SLiMECORE_Addon.ps1" -TargetDir "!GAME_ROOT!"
+    powershell -ExecutionPolicy Bypass -NoProfile -File "!GAME_ROOT!SteamPatch\Update_SLiMECORE_Addon.ps1" -TargetDir "!GAME_ROOT_CLEAN!" -CooldownMinutes 0
     if !ERRORLEVEL! EQU 10 (
         echo [Auto-Updater] Restarting launcher with latest update...
         start "" "%~f0" --skip-autoupdate
