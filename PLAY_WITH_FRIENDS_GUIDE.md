@@ -1,20 +1,22 @@
-# SLiMECORE - Offline & LAN Multiplayer Guide
+# SLiMECORE — Online P2P, LAN & Offline Multiplayer Guide
 
-Welcome to your standalone, 100% offline-ready edition of **SLiMECORE** (`GASShooter`). This build has been modified and equipped with custom offline launchers, local mock authentication, developer console unlocks, character selection, match warmup skips, and direct P2P networking so you and your friends can play anytime without official playtest servers.
+Welcome to the standalone **Offline & Online P2P Add-On** for **SLiMECORE** (`SLIMECORE Playtest`). This build equips the Steam Playtest client with a double-click P2P launcher, automatic GitHub updates, local mock authentication, Main Menu Custom Lobby roster sync, 15 playable heroes/skins, and a 3-tier P2P networking bridge so you and your friends can play anytime without official matchmaking servers.
 
 ---
 
 ## 🚀 1. Quick Start
 
-Inside your game folder (`SLIMECORE Playtest`), you have two easy ways to start:
+Inside your `SLIMECORE Playtest` folder (or on your Desktop after running `Install_Steam_Addon.bat`), you have three ways to launch:
 
-1. **Option A: One-Click Batch Menu (Recommended)**
-   - Double-click `Launch_SLiMECORE_Offline.bat`.
-   - Automatically initializes the silent offline background authentication server.
-   - Choose your Hero, play full 3v3 matches with bots, solo practice maps, or host a LAN match!
-2. **Option B: Corehunter Studio & Graphical GUI Launcher**
-   - Double-click `Launch_SLiMECORE_Offline.bat` and select **[G]**, or run `CorehunterStudio.exe`.
-   - Visual lounge to preview all 10 heroes with portraits, stats, abilities, lore, and 1-click lock-in.
+1. **Option A: Double-Click Online P2P Multiplayer (`Launch_SLiMECORE_P2P.bat` — Recommended for Friends!)**
+   - Double-click **`Launch_SLiMECORE_P2P.bat`** (or the **`SLiMECORE Online P2P`** Desktop shortcut).
+   - Automatically checks GitHub for the latest build on startup (`<1s` if offline or already up to date; zero Python or Git install required).
+   - Enter your **Player Display Name**, pick **`HOST Match`** or **`JOIN Match`**, set **Host Target** (`AUTO` or `HostIP:7779`), enter a **Room Code** (e.g. **`SLIMECITY`**), and launch straight into the **Main Menu**!
+2. **Option B: Offline Solo & AI Bot Menu (`Launch_SLiMECORE_Offline.bat`)**
+   - Double-click **`Launch_SLiMECORE_Offline.bat`** (or press **`[P]`** inside it to open the P2P Suite).
+   - Press **`[H]`** to choose your Hero, then press **`[1]`** for full offline Main Menu modes, **`[A]`/`[M]`** for 3v3 Bot Scrimmages, or **`[U]`** to manually check GitHub updates.
+3. **Option C: Corehunter Studio Lounge (`CorehunterStudio.exe`)**
+   - Double-click `CorehunterStudio.exe` (or press **`[G]`** in `Launch_SLiMECORE_Offline.bat`) to preview all heroes, stats, abilities, and lock in your character visually.
 
 ---
 
@@ -89,11 +91,14 @@ SLiMECORE features **10 unique playable heroes**, each with their own abilities,
 | :--- | :--- | :--- |
 | **`~` (Tilde) / `F10`** | `ToggleConsole` | Opens the native Unreal Engine Developer Console. |
 | **`F1`** | `CHEAT_SetInputModeGameOnly` | Unsticks mouse/aim and reclaims direct viewport control in one press! |
-| **`F2`** | `CHEAT_SkipRoundState` | Forces round start, immediately opening all blast gates & spawn doors. |
-| **`F3`** | `CHEAT_ToggleCooldowns` | Toggles zero cooldowns for testing abilities. |
+| **`F2`** | `CHEAT_SkipRoundState` | Skips warmup & opens spawn doors (when pressed by P2P Host, sync-skips warmup for all peers!). |
+| **`F3`** | `CHEAT_ToggleCooldowns` | Toggles zero cooldowns for testing abilities in solo practice. |
 | **`F5`** | `ResetIgnoreMoveInput` | Restores WASD movement and mouse look if ever locked. |
+| **`F6`** | Main Menu PvP Escape Hatch | While in Main Menu, immediately starts PvP Arena and broadcasts travel to your Room Code! |
+| **`F7`** | Online P2P Sync Status | Logs active Room Code, Peer Slot, Team, Hero, Named Pipe, and remote peers to `UE4SS.log`. |
 | **`F8`** | `CHEAT_ShowSessionsPanel` | Opens the built-in Session Browser & Custom Lobby panel in-game! |
 | **`F9`** | `CHEAT_AddBotsToMatch` | Instantly spawns AI teammate and enemy bots into the match! |
+| **`F11`** | Diagnostic Bookmark | Captures a privacy-scrubbed diagnostic snapshot into `GASShooter\Saved\BugReports`. |
 
 ---
 
@@ -128,19 +133,30 @@ SLiMECORE features high-speed slime locomotion and propulsion physics:
 
 ---
 
-## 🌐 7. How to Play Multiplayer with Friends
+## 🌐 7. How to Play Online & LAN Multiplayer with Friends (`Launch_SLiMECORE_P2P.bat`)
 
-### Scenario A: Same Home Network (Local LAN)
-1. **The Host**:
-   - Open `Launch_SLiMECORE_Offline.bat` and select **[8] Host LAN Match**.
-   - Note the **Local LAN IP** displayed at the top of the menu (e.g. `192.168.1.50`).
-2. **The Friends**:
-   - Open `Launch_SLiMECORE_Offline.bat` on their PCs and select **[9] Join Friend's Match**.
-   - Enter the Host's IP and port: `192.168.1.50:7777`.
+### Step 0: Keep Everyone on the Same Build (Automatic Updates)
+- Both you and your friends automatically pull the latest files from **`https://github.com/dionymonday/SLiMECORE-Offline-Addon`** whenever you open **`Launch_SLiMECORE_P2P.bat`**, **`Launch_SLiMECORE_Offline.bat`**, or **`Update_SLiMECORE_Addon.bat`**.
+- Check the header of the P2P Launcher window to confirm everyone shows the exact same **`GitHub Build`** short-SHA (click **`CHECK UPDATE`** if anyone is behind).
 
-### Scenario B: Friends in Different Locations (ZeroTier Virtual LAN)
-1. Both you and your friends download free **[ZeroTier](https://www.zerotier.com/)**.
-2. Create a free virtual network and join the Network ID.
-3. ZeroTier assigns everyone a virtual IP (e.g. `10.147.x.x`).
-4. **Host** starts a match (`[8] Host LAN Match`).
-5. **Friends** connect using the Host's ZeroTier IP: `10.147.xx.xx:7777`.
+### Mode A: Zero-IP Room Code Play (Works Over Wi-Fi LAN & Internet NAT!)
+1. **The Host:**
+   - Double-click **`Launch_SLiMECORE_P2P.bat`**.
+   - Enter your **Player Display Name** (saved automatically for next launch; even if two players enter the exact same name, unique `#TAG` Peer IDs prevent collisions).
+   - Select **`HOST Match`**, enter a **Special Room Code** like **`SLIMECITY`** (spaces and lowercase are automatically normalized to uppercase `SLIMECITY` and copied to your clipboard), and click **`LAUNCH TO MAIN MENU`**.
+   - In the **Main Menu**, open **Custom Lobby**, wait for your friends to appear in the lobby roster, configure map & teams, and click **PLAY** *(or press **`F6`** in Main Menu to quick-launch PvP Arena)*.
+2. **Friends (`Join`):**
+   - Double-click **`Launch_SLiMECORE_P2P.bat`**.
+   - Enter your **Player Display Name**, select **`JOIN Match`**, leave **Host Target** set to **`AUTO`**, type **`SLIMECITY`**, and click **`LAUNCH TO MAIN MENU`**.
+   - The P2P Bridge automatically discovers peers over **LAN Multicast (`239.255.77.78:7778`)** on the same network or falls back to the **Internet NAT Room Relay (`TCP 1883`)** across different networks, and auto-follows the Host into the match!
+
+### Mode B: Low-Latency Direct UDP (`HostIP:7779` — Port-Forward / VPN / `playit.gg`)
+For the lowest possible latency (`28 Hz` direct UDP packets without public broker hops) over the internet:
+1. **Host** either forwards **`UDP Port 7779`** on their router, runs a UDP tunnel (e.g. `playit.gg` -> `127.0.0.1:7779`), or shares a virtual LAN (ZeroTier / Tailscale / Radmin), and clicks **`Copy My Host IP`** in `Launch_SLiMECORE_P2P.bat`.
+2. **Friends** paste `<HostIP_or_Tunnel>:<Port>` (e.g. `203.0.113.42:7779` or `10.147.17.10:7779`) into **3. Host Identity / Target**, enter the same **Room Code** (`SLIMECITY`), and click **`LAUNCH TO MAIN MENU`**.
+   - The Host's Tier 1 UDP star hub (`:7779`) relays state directly between all connected Joiners while still keeping LAN/MQTT fallback active automatically!
+
+### In-Match Buy Phase & Sync Flow
+- **No Early Locks:** Launching drops everyone cleanly into the **Main Menu** (`TEAM=-1` at boot). Live Hero & Team choices made in-game automatically sync back to all peers.
+- **Buy Phase Ready-Up:** When entering an arena, the **Buy Phase / Item Store** stays open so players can shop and press **`X`** to Ready Up (or the Host can press **`F2`** to sync-skip warmup for everyone at once).
+- **Status Check:** Press **`F7`** in-game anytime to verify `PIPE=true` and inspect connected remote peer slots in `UE4SS.log`.
