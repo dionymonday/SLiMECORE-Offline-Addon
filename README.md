@@ -7,9 +7,9 @@ Play **SLiMECORE** (`SLIMECORE Playtest`) **Online P2P with Friends** (via Room 
 > **Note:** This repository contains **only the lightweight Offline & Online P2P Add-On** (launchers, local mock backend, UE4SS Lua mods, 3-tier P2P sync bridge, offline configs, and a 33 KB binary patcher). **It does not redistribute the base game.** You must already have **`SLIMECORE Playtest`** downloaded via Steam.
 
 ### ⚡ Quick-Start Status & How-To-Play Notes
-- **1️⃣ Online P2P Playtest (`Launch_SLiMECORE_P2P.bat`):** Double-click **`Launch_SLiMECORE_P2P.bat`** (or the **`SLiMECORE Online P2P`** Desktop shortcut), enter your **Display Name**, choose **Host** or **Join**, enter a Room Code (e.g. **`SLIMECITY`**), and launch straight into the **Main Menu** to set up your match!
-- **2️⃣ Solo & AI Bot Play (`Launch_SLiMECORE_Offline.bat`):** For solo play, press **`[H]` first** to choose any of the 15 characters, then press **`[1]` (Main Menu + 3D Lobby)** — all single-player modes, training, and bot matches work 100% offline!
-- **3️⃣ Zero-Install Automatic Updates:** Opening either launcher automatically checks GitHub and pulls the latest updates in seconds (works out-of-the-box on Windows 10/11 — no Git or Python install required!).
+- **1️⃣ Obvious One-Click Play (`PLAY_THE_GAME.bat` / `SLiMECORE_P2P.bat`):** Double-click **`PLAY_THE_GAME.bat`** (or the **`Play SLiMECORE`** Desktop shortcut) to open the unified **4-Step Branded Launcher**: **(1) Select Character** (all 18 heroes in the roster) → **(2) Enter Nickname** → **(3) Pick ONLINE P2P or OFFLINE Mode** → **(4) Click LAUNCH SLiMECORE**!
+- **2️⃣ Painless 2nd-PC Auto-Installer (`Setup_SLiMECORE_Node.bat`):** Moving your portable folder onto a second PC or setting up a fresh node? Double-click **`Setup_SLiMECORE_Node.bat`** — it auto-creates folders, copies missing files with resume/retry, skips already-present files, mints a fresh non-colliding Peer ID for PC #2, prints a **10-point `[PASS]/[FAIL]` checklist**, and creates **`PLAY_THE_GAME.bat`** + **`HOW_TO_PLAY.txt`**.
+- **3️⃣ Smart Skip-If-Current Updates (Zero `Downloads` Clutter):** Checks your local `addon_version.txt`, `SteamPatch/addon_manifest.json` SHA-256 hashes, and GitHub blob hashes **before** downloading anything — if already up to date, it skips downloading completely in `<1s` and never drops stray files into `Downloads`.
 
 ---
 
@@ -29,15 +29,16 @@ Play **SLiMECORE** (`SLIMECORE Playtest`) **Online P2P with Friends** (via Room 
    - Click the green **`<> Code`** button at the top of this GitHub page and select **`Download ZIP`** (or run `git clone https://github.com/dionymonday/SLiMECORE-Offline-Addon.git`).
 2. **Extract the ZIP** anywhere on your PC (for example, your `Downloads` or `Desktop` folder).
 3. **Run the installer:**
-   - Double-click **`Install_Steam_Addon.bat`**.
+   - **Patching an existing Steam install:** Double-click **`Install_Steam_Addon.bat`**.
+   - **Setting up / verifying a 2nd-PC or portable node:** Double-click **`Setup_SLiMECORE_Node.bat`**.
    - If Windows SmartScreen appears, click **`More info`** → **`Run anyway`**.
-4. **Automatic Installation & Patching:**
-   - The installer automatically scans your Steam libraries (`libraryfolders.vdf`) to find `SLIMECORE Playtest` (or opens a folder picker if installed in a custom directory).
-   - Copies all offline launchers, mock backend, UE4SS mods, and configs into your game folder.
+4. **Automatic Installation, Verification & Patching:**
+   - Automatically finds `SLIMECORE Playtest` via Steam libraries (`libraryfolders.vdf`) or sets up your target node directory with resume/retry and SHA-256 skip-if-present file checks.
+   - Copies all launchers, mock backend, UE4SS mods, configs, and `SteamPatch/addon_manifest.json` into your game folder.
    - Backs up your original `GASShooterClient-Win64-Test.exe` to `GASShooterClient-Win64-Test.exe.orig` and applies the offline binary patch.
-   - Creates **`SLiMECORE Online P2P`** and **`SLiMECORE Offline`** shortcuts right on your Desktop!
+   - Leaves **`PLAY_THE_GAME.bat`** and a 3-line **`HOW_TO_PLAY.txt`** right at the root of your folder, creates the **`Play SLiMECORE`** shortcut on your Desktop, prints a clear **`[PASS]/[FAIL]` checklist**, and offers **`[Y/N] Launch the game now?`**!
 
-> **Already installed an older version?** Simply open **`Launch_SLiMECORE_Offline.bat`** or double-click **`Update_SLiMECORE_Addon.bat`** — the built-in Auto-Updater will automatically pull the latest P2P launcher and files from GitHub!
+> **Already installed an older version?** Simply open **`PLAY_THE_GAME.bat`** (`SLiMECORE_P2P.bat`) or double-click **`Update_SLiMECORE_Addon.bat`** — the Smart Updater checks your local hashes first and pulls only new updates from GitHub!
 
 ---
 
@@ -49,13 +50,13 @@ Play **SLiMECORE** (`SLIMECORE Playtest`) **Online P2P with Friends** (via Room 
 
 ---
 
-## 🔄 Automatic Updates (Zero Dependencies)
+## 🔄 Smart Automatic Updates (Skip-If-Current & Zero Dependencies)
 
-Whenever new fixes, maps, mods, or features are pushed to this GitHub repository, players receive them **automatically** without needing Git or Python installed:
+Whenever new fixes, maps, mods, or features are pushed to this GitHub repository, players receive them **automatically** without needing Git or Python installed — and **never re-download files they already have**:
 
-- **Automatic on Startup:** Opening **`Launch_SLiMECORE_P2P.bat`** or **`Launch_SLiMECORE_Offline.bat`** performs a fast check against `dionymonday/SLiMECORE-Offline-Addon` and automatically downloads & installs any new update while preserving your saved P2P Display Name & chosen active Hero! *(If you have no internet connection, it skips in <1 second so offline play always works.)*
+- **Smart Pre-Download Check:** Opening **`PLAY_THE_GAME.bat`** (`SLiMECORE_P2P.bat`) verifies your local `addon_version.txt`, `SteamPatch/addon_manifest.json` SHA-256 hashes, and remote Git blob hashes **before** downloading anything. If your build is already current (or offline), it skips the download completely in `<1s` and never drops stray files into your `Downloads` folder!
 - **1-Click Manual Update Anytime:**
-  - Click **`CHECK UPDATE`** right inside **`Launch_SLiMECORE_P2P.bat`**, **or**
+  - Click **`CHECK UPDATE`** right inside **`PLAY_THE_GAME.bat`** / **`SLiMECORE_P2P.bat`**, **or**
   - Press **`[U]`** inside `Launch_SLiMECORE_Offline.bat`, **or**
   - Click **`AUTO-UPDATE`** inside `CorehunterStudio.exe`, **or**
   - Double-click **`Update_SLiMECORE_Addon.bat`** in your game folder.
@@ -64,13 +65,16 @@ Whenever new fixes, maps, mods, or features are pushed to this GitHub repository
 
 ## 🎮 How to Launch & Play
 
-Once installed, open your `SLIMECORE Playtest` folder (or use the **`SLiMECORE Online P2P`** / **`SLiMECORE Offline`** Desktop shortcuts):
+Once installed, double-click **`PLAY_THE_GAME.bat`** at the top of your game folder (or **`Play SLiMECORE`** on your Desktop):
 
-### Option 1: Double-Click Online P2P Launcher (`Launch_SLiMECORE_P2P.bat`)
-Double-click **`Launch_SLiMECORE_P2P.bat`** (or press **`[P]`** inside `Launch_SLiMECORE_Offline.bat`) to play online or over LAN with friends:
-- **4 Simple Prompts:** Enter your **Player Display Name** (saved automatically; duplicate names are collision-safe via unique `#TAG` Peer IDs), select **`HOST Match`** or **`JOIN Match`**, keep **Host Target** on **`AUTO`** (or enter `HostIP:7779`), and enter a **Room Code** (e.g. **`SLIMECITY`** — automatically trimmed & uppercased).
-- **Main Menu Setup (No Early Locks):** Drops everyone cleanly into the **Main Menu** so teams, heroes, and maps are chosen in-game rather than locked at boot.
-- **Built-In Version Check:** Header displays the active **`GitHub Build`** short-SHA plus a **`CHECK UPDATE`** button so everyone in your lobby can confirm matching versions before starting.
+### Option 1: Branded 4-Step P2P & Offline Launcher (`PLAY_THE_GAME.bat` → `SLiMECORE_P2P.bat`)
+Double-click **`PLAY_THE_GAME.bat`** (or **`SLiMECORE_P2P.bat`** / `Launch_SLiMECORE_P2P.bat`) for both Online P2P and Offline play:
+- **Step 1 — Character Select (Very Top):** Pick any of the **18 playable characters** from the dynamic roster dropdown (synced with `Set_Hero.ps1`, `SelectedHero.txt`, and P2P hero metadata).
+- **Step 2 — Player Nickname:** Validated, saved locally to `p2p_profile.json` + `PlayerName.txt`, never blank, and collision-safe via unique `#TAG` Peer IDs.
+- **Step 3 — Explicit Online vs. Offline Mode Selector:**
+  - **ONLINE P2P:** Choose **`HOST Match`** or **`JOIN Match`**, Room Code (e.g. **`SLIMECITY`**), and Host Target (`AUTO` LAN `:7778` + MQTT `:1883`, or Direct `HostIP:7779`).
+  - **OFFLINE:** Disables P2P network traffic (`ENABLED=0` in `sync_config.txt`), runs local Mock AccelByte (`127.0.0.1:8088`), and boots solo/bot play with zero external connections.
+- **Step 4 — Launch Button:** Boots cleanly into the **Main Menu** (no early team/rule locks) and writes a compact launch checkpoint note to `GASShooter\Saved\SaveGames\last_session_checkpoint.md`.
 
 ### Option 2: Main Offline & Solo Suite (`Launch_SLiMECORE_Offline.bat`)
 Double-click **`Launch_SLiMECORE_Offline.bat`** to start the silent local authentication backend and open the interactive solo/bot menu:
@@ -96,9 +100,9 @@ Double-click **`CorehunterStudio.exe`** (or press **`[G]`** inside `Launch_SLiME
 
 ---
 
-## 🦸 Playable Characters (15 Heroes Included)
+## 🦸 Playable Characters (18 Heroes in Dynamic Roster)
 
-Press **`[H]`** in `Launch_SLiMECORE_Offline.bat` or open **`CorehunterStudio.exe`** to play as any of the **10 official Corehunters** plus **5 bonus character skins**:
+Select any character right at **Step 1** of **`PLAY_THE_GAME.bat`** (`SLiMECORE_P2P.bat`), press **`[H]`** in `Launch_SLiMECORE_Offline.bat`, or open **`CorehunterStudio.exe`**:
 
 | # | Hero | Role / Archetype |
 | :-: | :--- | :--- |
@@ -117,6 +121,9 @@ Press **`[H]`** in `Launch_SLiMECORE_Offline.bat` or open **`CorehunterStudio.ex
 | **13** | **Perfect Cell** *(Bonus Skin)* | Momo Skin — Stealth Assassin |
 | **14** | **Rem** *(Bonus Skin)* | Momo Skin — Dream Familiar |
 | **15** | **Juno** *(Bonus Skin)* | Fugu Skin — Slime Striker |
+| **16** | **KaiKat** *(Bonus Skin)* | Vandal Skin — Vandal Striker |
+| **17** | **Marker** *(Experimental)* | Experimental Prototype |
+| **18** | **Glutton** *(Experimental)* | Experimental Prototype |
 
 > **Tip:** Make sure the game is closed before switching heroes so the binary & Siege slot patch can apply cleanly.
 
@@ -198,8 +205,9 @@ Press **`[H]`** in `Launch_SLiMECORE_Offline.bat` or open **`CorehunterStudio.ex
 
 Full source code is included alongside the pre-compiled Windows executables so the community can inspect, customize, or rebuild everything with standard Windows `.NET Framework csc.exe` / Python:
 
-- `Install_Steam_Addon.bat`, `Update_SLiMECORE_Addon.bat` & `SteamPatch/` (`Apply_Steam_Addon.ps1`, `Update_SLiMECORE_Addon.ps1`, `update_source.json`, `exe_patch.json`) — Auto-detects Steam, patches `GASShooterClient-Win64-Test.exe`, and delivers downgrade-safe GitHub updates
-- `Launch_SLiMECORE_P2P.bat`, `SLIMECORE_P2P_Launcher.py` & `SteamPatch/SLiMECORE_P2P_Native.ps1` — Double-click P2P GUI launcher (Python Tkinter + zero-dependency Windows Forms fallback)
+- `PLAY_THE_GAME.bat`, `HOW_TO_PLAY.txt`, `Setup_SLiMECORE_Node.bat` & `Setup_SLiMECORE_Node.ps1` — Obvious post-install game launcher, 3-line quick guide, and double-click 2nd-PC node auto-installer & 10-point readiness verifier
+- `Install_Steam_Addon.bat`, `Update_SLiMECORE_Addon.bat` & `SteamPatch/` (`Apply_Steam_Addon.ps1`, `Update_SLiMECORE_Addon.ps1`, `addon_manifest.json`, `update_source.json`, `exe_patch.json`) — Auto-detects Steam, patches `GASShooterClient-Win64-Test.exe`, and delivers skip-if-current SHA-256 verified GitHub updates
+- `SLiMECORE_P2P.bat`, `Launch_SLiMECORE_P2P.bat`, `SLIMECORE_P2P_Launcher.py` & `SteamPatch/SLiMECORE_P2P_Native.ps1` — Branded 4-step P2P & Offline GUI/CLI launcher (Python Tkinter + zero-dependency Windows Forms fallback)
 - `SLiMECORE_P2P_Bridge.py` & `SteamPatch/SLiMECORE_P2P_Bridge.ps1` — 3-Tier P2P sidecar bridge (Direct UDP `:7779` -> LAN Multicast `:7778` -> MQTT NAT Relay `:1883` + zero-disk Win32 Named Pipes)
 - `Launch_SLiMECORE_Offline.bat` & `Set_Hero.ps1` — Zero-dependency offline/solo launcher & hero switcher
 - `SLiMECORE_Backend.cs` (`.exe`) & `mock_accelbyte.py` — Local offline authentication, LiveConfig, and dynamic Custom Lobby roster emulator

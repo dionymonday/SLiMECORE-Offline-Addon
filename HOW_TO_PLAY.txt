@@ -1,0 +1,3 @@
+Double-click PLAY_THE_GAME.bat in this folder (or 'Play SLiMECORE' on your Desktop) to start.
+In the SLiMECORE P2P window: (1) Select your Character, (2) Enter your Nickname, (3) Pick ONLINE (Room Code / LAN / MQTT) or OFFLINE mode.
+Click LAUNCH SLiMECORE to play (updates are checked automatically and skipped whenever your files are already current).

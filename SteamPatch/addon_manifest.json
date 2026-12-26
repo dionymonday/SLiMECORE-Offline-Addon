@@ -1,0 +1,48 @@
+{
+    "schema_version":  1,
+    "commit_sha":  "ffebccce7e8f7810b8ee2d5960874fe0869fb046",
+    "build_utc":  "2026-12-26T18:44:17Z",
+    "generated_utc":  "2026-12-26T18:44:17Z",
+    "files":  {
+                  "SLiMECORE_P2P.bat":  {
+                                            "sha256":  "a4fd7548d2f52868961af90723fc39001163b6dc99b1c607a0e66e4af6b83d6d",
+                                            "size":  4349
+                                        },
+                  "PLAY_THE_GAME.bat":  {
+                                            "sha256":  "9530ea75df24071b4c9f26fc2f4468e0512a189bb6aadbef61af3e5690cb0020",
+                                            "size":  584
+                                        },
+                  "SLIMECORE_P2P_Launcher.py":  {
+                                                    "sha256":  "6e8199581125f1ffe84dfd77072c3f333dd1298004ba1e5c886e83a4f01d3056",
+                                                    "size":  53657
+                                                },
+                  "SLiMECORE_P2P_Bridge.py":  {
+                                                  "sha256":  "3000fa681155a990b1d60564ad513259b3864c6ac1ad507cc6f881725c698d03",
+                                                  "size":  40754
+                                              },
+                  "mock_accelbyte.py":  {
+                                            "sha256":  "82f90244efb8abb1c6101a79e687330e973bb10bf5c36081c269e7c29b892ad8",
+                                            "size":  58980
+                                        },
+                  "Set_Hero.ps1":  {
+                                       "sha256":  "277ba62509292fea63118c2f3bce50c1ef8ce0d9e32f3b14bdfbb6999fa77421",
+                                       "size":  18417
+                                   },
+                  "SteamPatch\\SLiMECORE_P2P_Native.ps1":  {
+                                                               "sha256":  "645c74f327dff34b965b6fe708c1318988f1132e30327e62c1b681a046ae9efe",
+                                                               "size":  30771
+                                                           },
+                  "SteamPatch\\SLiMECORE_P2P_Bridge.ps1":  {
+                                                               "sha256":  "a532512f6541880d9b6025473f1aa1190a68ae050068406c69700772780fcc5d",
+                                                               "size":  31169
+                                                           },
+                  "SteamPatch\\Update_SLiMECORE_Addon.ps1":  {
+                                                                 "sha256":  "0befa6bd94359d8a28b15ea416847af9c0fe3b1aa666cf49cb99a6cf764900ef",
+                                                                 "size":  20035
+                                                             },
+                  "SteamPatch\\Apply_Steam_Addon.ps1":  {
+                                                            "sha256":  "715f36bda499660fd1fccd59507dbe166d1c117acdc566a8fe45737c26bc084b",
+                                                            "size":  13956
+                                                        }
+              }
+}

@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """
 SLIMECORE_P2P_Launcher.py
-Double-Click Black-Box P2P Launcher for SLiMECORE (zero binary recompilation).
+Branded Top-Level P2P & Offline Launcher for SLiMECORE (zero binary recompilation).
 
-Prompts for:
-1. Player Display Name (sanitized, saved as default, collision-safe with unique 10-hex peerId)
-2. Role (Host or Join)
-3. Host Identity / Target (AUTO room discovery or direct IP:7779 / Host tag)
-4. Special Room Code (trimmed + UPPERCASED, e.g. SLIMECITY)
-
-Boots directly into /Game/Maps/SET_MainMenu/MainMenu with zero early team/rule locks.
+4-Step Entry Flow:
+1. Character Select (dynamically loaded from workspace roster Set_Hero.ps1 / control_manager, with 18-hero fallback)
+2. Player Nickname (validated, persisted locally, never blank)
+3. Explicit Online vs. Offline Mode Selector (Online 3-Tier Room-Code/LAN/MQTT Bridge vs. Offline Dormant Sync)
+4. Launch Button (starts selected mode cleanly & writes a compact session checkpoint note)
 """
 
 import argparse
@@ -49,10 +47,215 @@ SAVE_GAMES_DIR = os.path.join(SAVED_DIR, "SaveGames")
 SYNC_DIR = os.path.join(SAVED_DIR, "OnlineSync")
 PROFILE_PATH = os.path.join(SAVE_GAMES_DIR, "p2p_profile.json")
 PLAYER_NAME_PATH = os.path.join(SAVE_GAMES_DIR, "PlayerName.txt")
+SELECTED_HERO_PATH = os.path.join(SAVE_GAMES_DIR, "SelectedHero.txt")
+SESSION_JSON_PATH = os.path.join(SAVE_GAMES_DIR, "last_launch_session.json")
+SESSION_MD_PATH = os.path.join(SAVE_GAMES_DIR, "last_session_checkpoint.md")
 VERSION_FILE_PATH = os.path.join(SAVE_GAMES_DIR, "addon_version.txt")
 UPDATER_PS1 = os.path.join(GAME_ROOT, "SteamPatch", "Update_SLiMECORE_Addon.ps1")
+SET_HERO_PS1 = os.path.join(GAME_ROOT, "Set_Hero.ps1")
 MOCK_BACKEND_PY = os.path.join(GAME_ROOT, "mock_accelbyte.py")
 BRIDGE_PY = os.path.join(GAME_ROOT, "SLiMECORE_P2P_Bridge.py")
+
+FALLBACK_ROSTER = [
+    {"key": "Basil", "name": "Basil", "title": "Heavy Support / Tank", "aliases": ["basil"]},
+    {"key": "Calico", "name": "Calico", "title": "Stealth Assassin / High Agility", "aliases": ["calico"]},
+    {"key": "Claypool", "name": "Claypool (Knight)", "title": "Melee Defender / Sword and Shield", "aliases": ["claypool", "knight", "cilantro"]},
+    {"key": "Scanner", "name": "Scanner", "title": "Sniper / Tech Reconnaissance", "aliases": ["scanner"]},
+    {"key": "Operator", "name": "Operator", "title": "Assault Specialist / Heavy Firepower", "aliases": ["operator"]},
+    {"key": "Fugu", "name": "Fugu (Toxic)", "title": "Poison / Area Denial / Cloud Control", "aliases": ["fugu", "toxic"]},
+    {"key": "Hatch", "name": "Hatch (Selector / Nova)", "title": "Tactical Utility / Energy Mage", "aliases": ["hatch", "selector", "nova"]},
+    {"key": "Arms", "name": "Arms", "title": "Heavy Brawler", "aliases": ["arms"]},
+    {"key": "Pop", "name": "Pop (Buster)", "title": "Trapper / Demolition Expert", "aliases": ["pop", "buster"]},
+    {"key": "Anise", "name": "Anise (Vandal)", "title": "Vandal Striker", "aliases": ["anise", "vandal"]},
+    {"key": "Miku", "name": "Hatsune Miku", "title": "Nova Skin / Energy Mage", "aliases": ["miku", "hatsunemiku"]},
+    {"key": "KaiKat", "name": "KaiKat", "title": "Vandal Skin / Vandal Striker", "aliases": ["kaikat"]},
+    {"key": "Hercule", "name": "Hercule", "title": "Vandal Skin / Vandal Striker", "aliases": ["hercule", "mrsatan"]},
+    {"key": "PerfectCell", "name": "Perfect Cell", "title": "Momo Skin / Stealth Assassin", "aliases": ["perfectcell", "cell"]},
+    {"key": "Rem", "name": "Rem", "title": "Momo Skin / Dream Familiar", "aliases": ["rem"]},
+    {"key": "Juno", "name": "Juno", "title": "Fugu Skin / Slime Striker", "aliases": ["juno"]},
+    {"key": "Marker", "name": "Marker", "title": "Experimental", "aliases": ["marker"]},
+    {"key": "Glutton", "name": "Glutton", "title": "Experimental", "aliases": ["glutton"]},
+]
+
+CANONICAL_KEY_CASING = {item["key"].lower(): item["key"] for item in FALLBACK_ROSTER}
+
+
+def load_character_roster() -> list[dict]:
+    """Dynamically read all available characters from workspace config/scripts with safe 18-hero fallback."""
+    roster_by_name: dict[str, dict] = {}
+    ordered: list[dict] = []
+
+    # 1. Optional JSON roster config override if present
+    for json_cand in (
+        os.path.join(SAVE_GAMES_DIR, "character_roster.json"),
+        os.path.join(GAME_ROOT, "character_roster.json"),
+        os.path.join(_SCRIPT_DIR, "character_roster.json"),
+    ):
+        if os.path.exists(json_cand):
+            try:
+                raw_list = json.loads(open(json_cand, "r", encoding="utf-8").read())
+                if isinstance(raw_list, list) and raw_list:
+                    for item in raw_list:
+                        if isinstance(item, dict) and item.get("key") and item.get("name"):
+                            entry = {
+                                "key": str(item["key"]).strip(),
+                                "name": str(item["name"]).strip(),
+                                "title": str(item.get("title", "CoreHunter")).strip(),
+                                "aliases": [str(a).lower() for a in item.get("aliases", [item["key"]])],
+                            }
+                            ordered.append(entry)
+                    if ordered:
+                        return ordered
+            except Exception:
+                pass
+
+    # 2. Parse Set_Hero.ps1 ($Heroes hashtable) dynamically
+    for ps1_cand in (SET_HERO_PS1, os.path.join(_SCRIPT_DIR, "Set_Hero.ps1")):
+        if os.path.exists(ps1_cand):
+            try:
+                txt = open(ps1_cand, "r", encoding="utf-8", errors="ignore").read()
+                pattern = re.compile(
+                    r'"([A-Za-z0-9_]+)"\s*=\s*@\{([^}]*)\}',
+                    re.MULTILINE | re.DOTALL,
+                )
+                for m in pattern.finditer(txt):
+                    raw_key = m.group(1).strip()
+                    body = m.group(2)
+                    nm_m = re.search(r'Name\s*=\s*"([^"]+)"', body)
+                    tt_m = re.search(r'Title\s*=\s*"([^"]+)"', body)
+                    if not nm_m:
+                        continue
+                    disp_name = nm_m.group(1).strip()
+                    title = tt_m.group(1).strip() if tt_m else "Playable Hero"
+                    norm_name = disp_name.lower()
+                    canon_key = CANONICAL_KEY_CASING.get(raw_key.lower(), raw_key[:1].upper() + raw_key[1:])
+                    if norm_name not in roster_by_name:
+                        entry = {
+                            "key": canon_key,
+                            "name": disp_name,
+                            "title": title,
+                            "aliases": [raw_key.lower()],
+                        }
+                        roster_by_name[norm_name] = entry
+                        ordered.append(entry)
+                    else:
+                        existing = roster_by_name[norm_name]
+                        if raw_key.lower() not in existing["aliases"]:
+                            existing["aliases"].append(raw_key.lower())
+                        # Prefer canonical key casing when an alias appeared first
+                        if raw_key.lower() in CANONICAL_KEY_CASING:
+                            existing["key"] = CANONICAL_KEY_CASING[raw_key.lower()]
+                if ordered:
+                    break
+            except Exception:
+                pass
+
+    # 3. Merge any extra heroes from control_manager.AVAILABLE_HEROES if present
+    for cm_dir in (GAME_ROOT, _SCRIPT_DIR):
+        cm_file = os.path.join(cm_dir, "control_manager.py")
+        if os.path.exists(cm_file):
+            try:
+                if cm_dir not in sys.path:
+                    sys.path.insert(0, cm_dir)
+                import control_manager as _cm  # type: ignore
+                for k, v in getattr(_cm, "AVAILABLE_HEROES", {}).items():
+                    nm = str(v.get("name", k)).strip()
+                    norm_nm = nm.lower()
+                    k_low = str(k).lower()
+                    already = any(
+                        norm_nm == e["name"].lower() or k_low in e["aliases"] or k_low == e["key"].lower()
+                        for e in ordered
+                    )
+                    if not already:
+                        ordered.append({
+                            "key": str(k),
+                            "name": nm,
+                            "title": str(v.get("title", "Playable Hero")).strip(),
+                            "aliases": [k_low],
+                        })
+                break
+            except Exception:
+                pass
+
+    return ordered if ordered else [dict(item) for item in FALLBACK_ROSTER]
+
+
+def format_character_label(entry: dict) -> str:
+    return f"{entry['name']}  —  {entry['title']}"
+
+
+def resolve_character_key(raw: str, roster: list[dict] | None = None) -> str:
+    roster = roster or load_character_roster()
+    if raw:
+        q = str(raw).strip()
+        q_low = q.lower()
+        q_head = q.split("—")[0].split("(")[0].strip().lower()
+        for entry in roster:
+            if (
+                q_low == entry["key"].lower()
+                or q_low == entry["name"].lower()
+                or q_low == format_character_label(entry).lower()
+                or q_low in entry.get("aliases", [])
+                or (q_head and (q_head == entry["key"].lower() or q_head == entry["name"].split("(")[0].strip().lower() or q_head in entry.get("aliases", [])))
+            ):
+                return entry["key"]
+    # Fallback to SelectedHero.txt if present
+    if os.path.exists(SELECTED_HERO_PATH):
+        try:
+            saved_txt = open(SELECTED_HERO_PATH, "r", encoding="utf-8", errors="ignore").readline().strip()
+            if saved_txt:
+                s_head = saved_txt.split("(")[0].strip().lower()
+                for entry in roster:
+                    if s_head == entry["name"].split("(")[0].strip().lower() or s_head == entry["key"].lower() or s_head in entry.get("aliases", []):
+                        return entry["key"]
+        except Exception:
+            pass
+    return roster[0]["key"] if roster else "Basil"
+
+
+def get_character_entry(hero_key: str, roster: list[dict] | None = None) -> dict:
+    roster = roster or load_character_roster()
+    resolved = resolve_character_key(hero_key, roster)
+    for entry in roster:
+        if entry["key"].lower() == resolved.lower():
+            return entry
+    return roster[0] if roster else FALLBACK_ROSTER[0]
+
+
+def apply_character_selection(hero_key: str, roster: list[dict] | None = None, dry_run: bool = False) -> dict:
+    roster = roster or load_character_roster()
+    entry = get_character_entry(hero_key, roster)
+    expected_txt = f"{entry['name']} ({entry['title']})"
+    if dry_run:
+        return entry
+
+    os.makedirs(SAVE_GAMES_DIR, exist_ok=True)
+    cur_txt = ""
+    if os.path.exists(SELECTED_HERO_PATH):
+        try:
+            cur_txt = open(SELECTED_HERO_PATH, "r", encoding="utf-8", errors="ignore").readline().strip()
+        except Exception:
+            cur_txt = ""
+
+    ps1_script = SET_HERO_PS1 if os.path.exists(SET_HERO_PS1) else os.path.join(_SCRIPT_DIR, "Set_Hero.ps1")
+    if cur_txt != expected_txt and os.path.exists(ps1_script) and os.name == "nt":
+        try:
+            subprocess.run(
+                ["powershell.exe", "-ExecutionPolicy", "Bypass", "-NoProfile", "-File", ps1_script, entry["key"]],
+                cwd=GAME_ROOT,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+        except Exception:
+            pass
+
+    try:
+        with open(SELECTED_HERO_PATH, "w", encoding="utf-8") as hf:
+            hf.write(expected_txt)
+    except Exception:
+        pass
+    return entry
 
 
 def get_installed_build_tag() -> str:
@@ -119,10 +322,15 @@ def load_profile() -> dict:
     if not default_name:
         default_name = os.environ.get("USERNAME", "CoreHunter")
 
+    roster = load_character_roster()
+    default_hero = resolve_character_key("", roster)
+
     cur_machine = socket.gethostname().strip().upper()
     prof = {
         "machine_id": cur_machine,
+        "character": default_hero,
         "display_name": sanitize_display_name(default_name, "CoreHunter"),
+        "mode": "online",
         "peer_id": uuid.uuid4().hex[:10],
         "role": "host",
         "host_target": "AUTO",
@@ -136,6 +344,10 @@ def load_profile() -> dict:
             if isinstance(loaded, dict):
                 saved_machine = str(loaded.get("machine_id", "")).strip().upper()
                 same_machine = bool(saved_machine and saved_machine == cur_machine)
+                if loaded.get("character"):
+                    prof["character"] = resolve_character_key(str(loaded["character"]), roster)
+                if str(loaded.get("mode", "")).lower() in ("online", "offline"):
+                    prof["mode"] = str(loaded["mode"]).lower()
                 if loaded.get("room_code"):
                     prof["room_code"] = normalize_room_code(loaded["room_code"])
                 if isinstance(loaded.get("windowed"), bool):
@@ -165,15 +377,40 @@ def load_profile() -> dict:
 
 def save_profile(prof: dict):
     os.makedirs(SAVE_GAMES_DIR, exist_ok=True)
+    roster = load_character_roster()
     prof["machine_id"] = socket.gethostname().strip().upper()
+    prof["character"] = resolve_character_key(prof.get("character", ""), roster)
     clean_name = sanitize_display_name(prof.get("display_name", ""), "CoreHunter")
     prof["display_name"] = clean_name
+    prof["mode"] = "offline" if str(prof.get("mode", "online")).lower() == "offline" else "online"
     prof["room_code"] = normalize_room_code(prof.get("room_code", "SLIMECITY"))
     prof["host_target"] = sanitize_host_target(prof.get("host_target", "AUTO"))
     with open(PROFILE_PATH, "w", encoding="utf-8") as f:
         json.dump(prof, f, indent=2)
     with open(PLAYER_NAME_PATH, "w", encoding="utf-8") as nf:
         nf.write(clean_name)
+
+
+def write_session_checkpoint(note: dict):
+    """Write a compact local session/checkpoint note on launch (zero tokens or auth headers)."""
+    try:
+        os.makedirs(SAVE_GAMES_DIR, exist_ok=True)
+        with open(SESSION_JSON_PATH, "w", encoding="utf-8") as jf:
+            json.dump(note, jf, indent=2)
+        lines = [
+            "# SLiMECORE Launch Session Checkpoint",
+            f"- **Launched (UTC):** {note.get('launched_utc', '')}",
+            f"- **Machine:** `{note.get('machine_id', '')}` (Build `{note.get('build_tag', 'local')}`)",
+            f"- **Mode:** `{note.get('mode', 'ONLINE')}`",
+            f"- **Character:** `{note.get('character_key', '')}` ({note.get('character_label', '')})",
+            f"- **Nickname:** `{note.get('display_name', '')}` (`#{str(note.get('peer_id', ''))[:4].upper()}`)",
+            f"- **Network:** Role=`{note.get('role', 'n/a')}` | Room=`{note.get('room_code', 'n/a')}` | Target=`{note.get('host_target', 'n/a')}` | Backend=`127.0.0.1:{MOCK_PORT}`",
+            f"- **PIDs:** Game=`{note.get('game_pid', 0)}` | Bridge=`{note.get('bridge_pid', 0)}`",
+        ]
+        with open(SESSION_MD_PATH, "w", encoding="utf-8") as mf:
+            mf.write("\n".join(lines) + "\n")
+    except Exception:
+        pass
 
 
 def is_pid_alive(pid: int) -> bool:
@@ -329,7 +566,15 @@ def cleanup_stale_bridges_and_triggers():
 
 
 def execute_p2p_launch(prof: dict, dry_run: bool = False) -> tuple[bool, str]:
+    roster = load_character_roster()
+    hero_key = resolve_character_key(prof.get("character", ""), roster)
+    prof["character"] = hero_key
+    mode = "offline" if str(prof.get("mode", "online")).lower() == "offline" else "online"
+    prof["mode"] = mode
+
     save_profile(prof)
+    hero_entry = apply_character_selection(hero_key, roster, dry_run=dry_run)
+    hero_label = f"{hero_entry['name']} ({hero_entry['title']})"
     ensure_offline_config()
     cleanup_stale_bridges_and_triggers()
 
@@ -339,7 +584,7 @@ def execute_p2p_launch(prof: dict, dry_run: bool = False) -> tuple[bool, str]:
 
     if not dry_run and not os.path.exists(EXE_PATH):
         return False, f"SLiMECORE game executable not found:\n{EXE_PATH}"
-    if not os.path.exists(BRIDGE_PY):
+    if mode == "online" and not os.path.exists(BRIDGE_PY):
         return False, f"SLiMECORE_P2P_Bridge.py not found:\n{BRIDGE_PY}"
 
     peer_id = choose_session_peer_id(prof["peer_id"])
@@ -360,7 +605,7 @@ def execute_p2p_launch(prof: dict, dry_run: bool = False) -> tuple[bool, str]:
         f"-ResX={res_x}",
         f"-ResY={res_y}",
     ]
-    if not os.path.exists(os.path.join(BINARIES_DIR, "steam_appid.txt")):
+    if mode == "offline" or not os.path.exists(os.path.join(BINARIES_DIR, "steam_appid.txt")):
         game_args.append("-nosteam")
 
     bridge_args = [
@@ -372,35 +617,75 @@ def execute_p2p_launch(prof: dict, dry_run: bool = False) -> tuple[bool, str]:
         "--target", host_target,
         "--peer-id", peer_id,
         "--team", "-1",
+        "--hero", hero_key,
         "--dir", SYNC_DIR,
-    ]
+    ] if mode == "online" else []
+
+    utc_now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    session_note = {
+        "launched_utc": utc_now,
+        "machine_id": prof.get("machine_id", socket.gethostname().strip().upper()),
+        "build_tag": get_installed_build_tag(),
+        "mode": mode.upper(),
+        "character_key": hero_key,
+        "character_label": hero_label,
+        "display_name": display_name,
+        "peer_id": peer_id,
+        "role": role if mode == "online" else "offline_solo",
+        "room_code": room_code if mode == "online" else "OFFLINE",
+        "host_target": host_target if mode == "online" else "LOCAL_ONLY",
+        "mock_backend_port": MOCK_PORT,
+        "game_pid": 0,
+        "bridge_pid": 0,
+        "dry_run": dry_run,
+    }
 
     if dry_run:
+        write_session_checkpoint(session_note)
         return True, json.dumps({
             "mock_backend": mock_msg,
-            "role": role,
+            "mode": mode,
+            "character": hero_key,
+            "character_label": hero_label,
+            "role": session_note["role"],
             "display_name": display_name,
             "peer_id": peer_id,
-            "room_code": room_code,
-            "host_target": host_target,
+            "room_code": session_note["room_code"],
+            "host_target": session_note["host_target"],
+            "checkpoint_path": SESSION_MD_PATH,
             "game_args": game_args,
             "bridge_args": bridge_args,
         }, indent=2)
 
-    # 1. Start P2P Bridge sidecar first so Named Pipes & sync_config.txt (TEAM=-1) are ready before UE4SS initializes
-    creation_new_console = 0x00000010 if os.name == "nt" else 0
-    bridge_proc = subprocess.Popen(
-        bridge_args,
-        cwd=GAME_ROOT,
-        creationflags=creation_new_console,
-    )
-    try:
-        with open(os.path.join(SYNC_DIR, "bridge_pid.txt"), "w", encoding="utf-8") as bf:
-            bf.write(f"{bridge_proc.pid}\n")
-    except Exception:
-        pass
-
-    time.sleep(0.45)
+    os.makedirs(SYNC_DIR, exist_ok=True)
+    bridge_pid = 0
+    if mode == "online":
+        # 1a. Online Mode: Start P2P Bridge sidecar first so Named Pipes & sync_config.txt (ENABLED=1, TEAM=-1) are ready
+        creation_new_console = 0x00000010 if os.name == "nt" else 0
+        bridge_proc = subprocess.Popen(
+            bridge_args,
+            cwd=GAME_ROOT,
+            creationflags=creation_new_console,
+        )
+        bridge_pid = bridge_proc.pid
+        try:
+            with open(os.path.join(SYNC_DIR, "bridge_pid.txt"), "w", encoding="utf-8") as bf:
+                bf.write(f"{bridge_pid}\n")
+        except Exception:
+            pass
+        time.sleep(0.45)
+    else:
+        # 1b. Offline Mode: Force OnlineSync dormant (ENABLED=0) with zero UDP/LAN/MQTT bridge traffic
+        try:
+            with open(os.path.join(SYNC_DIR, "sync_config.txt"), "w", encoding="utf-8") as sf:
+                sf.write(
+                    f"ENABLED=0\n"
+                    f"TEAM=-1\n"
+                    f"HERO={hero_key}\n"
+                    f"NAME={display_name}\n"
+                )
+        except Exception:
+            pass
 
     # 2. Launch SLiMECORE directly into Main Menu (no launch-time CHEAT_SetTeam or early locks)
     env = os.environ.copy()
@@ -412,12 +697,27 @@ def execute_p2p_launch(prof: dict, dry_run: bool = False) -> tuple[bool, str]:
     except Exception:
         pass
 
+    session_note["game_pid"] = game_proc.pid
+    session_note["bridge_pid"] = bridge_pid
+    write_session_checkpoint(session_note)
+
+    if mode == "offline":
+        return True, (
+            f"Launched SLiMECORE in OFFLINE Mode!\n\n"
+            f"• Character : {hero_label}\n"
+            f"• Nickname  : {display_name}\n"
+            f"• Mode      : OFFLINE (Solo / Local Bots — OnlineSync Dormant)\n"
+            f"• Backend   : Local Mock AccelByte (127.0.0.1:{MOCK_PORT})\n\n"
+            f"Session checkpoint saved to Saved\\SaveGames\\last_session_checkpoint.md."
+        )
+
     return True, (
-        f"Launched SLiMECORE Main Menu!\n\n"
-        f"• Player : {display_name} (#{peer_id[:4].upper()})\n"
-        f"• Role   : {role.upper()}\n"
-        f"• Room   : {room_code}\n"
-        f"• Target : {host_target}\n\n"
+        f"Launched SLiMECORE in ONLINE P2P Mode!\n\n"
+        f"• Character : {hero_label}\n"
+        f"• Nickname  : {display_name} (#{peer_id[:4].upper()})\n"
+        f"• Mode      : ONLINE P2P ({role.upper()})\n"
+        f"• Room Code : {room_code}\n"
+        f"• Target    : {host_target}\n\n"
         f"Configure map & teams inside the Main Menu Custom Lobby.\n"
         f"In-game Buy Phase stays open until Ready Up (X) or Host F2 skip."
     )
@@ -431,30 +731,59 @@ class SLiMECOREP2PLauncherUI:
         self.root = root
         self.profile = profile
         self.local_ip = get_local_ip()
+        self.roster = load_character_roster()
+        self.label_to_key = {format_character_label(e): e["key"] for e in self.roster}
+        self.key_to_label = {e["key"].lower(): format_character_label(e) for e in self.roster}
 
         self.bg = "#0B0F14"
         self.card = "#151C24"
         self.input_bg = "#0D1117"
         self.green = "#00FF9D"
         self.cyan = "#00D2FF"
+        self.amber = "#FFB84D"
         self.text = "#E6F1FF"
         self.muted = "#8892B0"
 
-        self.root.title("SLiMECORE — Double-Click P2P Launcher")
-        self.root.geometry("640x560")
+        self.root.title("SLiMECORE — Branded P2P & Offline Launcher")
+        self.root.geometry("680x690")
         self.root.resizable(False, False)
         self.root.configure(bg=self.bg)
 
+        self._configure_styles()
         self._build_widgets()
-        self._refresh_role_state()
+        self._refresh_mode_and_role_state()
+
+    def _configure_styles(self):
+        try:
+            style = ttk.Style(self.root)
+            if "clam" in style.theme_names():
+                style.theme_use("clam")
+            style.configure(
+                "Slime.TCombobox",
+                fieldbackground=self.input_bg,
+                background="#1F2937",
+                foreground=self.green,
+                arrowcolor=self.green,
+                bordercolor=self.cyan,
+                padding=5,
+            )
+            style.map(
+                "Slime.TCombobox",
+                fieldbackground=[("readonly", self.input_bg)],
+                foreground=[("readonly", self.green)],
+                selectbackground=[("readonly", self.input_bg)],
+                selectforeground=[("readonly", self.green)],
+            )
+        except Exception:
+            pass
 
     def _build_widgets(self):
-        hdr = tk.Frame(self.root, bg="#111822", padx=22, pady=14)
+        hdr = tk.Frame(self.root, bg="#111822", padx=22, pady=12)
         hdr.pack(fill="x")
         tk.Label(hdr, text="SLiMECORE P2P", font=("Impact", 24), fg=self.green, bg="#111822").pack(anchor="w")
         tk.Label(
             hdr,
-            text="DOUBLE-CLICK P2P LAUNCHER  •  MAIN MENU LOBBY SETUP  •  NO EARLY LOCKS",
+            text="1. CHARACTER SELECT  •  2. NICKNAME  •  3. ONLINE / OFFLINE  •  4. LAUNCH",
             font=("Segoe UI", 8, "bold"),
             fg=self.cyan,
             bg="#111822",
@@ -463,111 +792,161 @@ class SLiMECOREP2PLauncherUI:
         build_tag = get_installed_build_tag()
         tk.Label(
             hdr,
-            text=f"Your Direct Endpoint: {self.local_ip}:{DIRECT_UDP_PORT}   |   Peer ID: #{peer_tag}   |   GitHub Build: {build_tag}",
+            text=f"Endpoint: {self.local_ip}:{DIRECT_UDP_PORT}   |   Peer ID: #{peer_tag}   |   Roster: {len(self.roster)} Heroes   |   Build: {build_tag}",
             font=("Segoe UI", 9),
             fg="#CCD6F6",
             bg="#111822",
-        ).pack(anchor="w", pady=(6, 0))
+        ).pack(anchor="w", pady=(5, 0))
 
-        body = tk.Frame(self.root, bg=self.bg, padx=22, pady=14)
+        body = tk.Frame(self.root, bg=self.bg, padx=22, pady=12)
         body.pack(fill="both", expand=True)
 
-        # 1. Player Display Name
-        f_name = tk.LabelFrame(
-            body, text=" 1. PLAYER DISPLAY NAME ", font=("Segoe UI", 9, "bold"),
-            fg=self.green, bg=self.card, padx=14, pady=10, relief="solid", bd=1,
+        # STEP 1 (Very Top): Character Select Dropdown
+        f_hero = tk.LabelFrame(
+            body, text=f" STEP 1. SELECT CHARACTER ({len(self.roster)} AVAILABLE IN ROSTER) ",
+            font=("Segoe UI", 9, "bold"), fg=self.green, bg=self.card, padx=14, pady=9, relief="solid", bd=1,
         )
-        f_name.pack(fill="x", pady=(0, 10))
-        self.name_var = tk.StringVar(value=self.profile["display_name"])
-        tk.Entry(
-            f_name, textvariable=self.name_var, font=("Segoe UI", 11, "bold"),
-            bg=self.input_bg, fg=self.text, insertbackground=self.green, relief="flat", width=32,
-        ).pack(side="left", padx=(0, 10), ipady=3)
+        f_hero.pack(fill="x", pady=(0, 9))
+        cur_hero_key = resolve_character_key(self.profile.get("character", ""), self.roster)
+        cur_hero_label = self.key_to_label.get(cur_hero_key.lower(), format_character_label(self.roster[0]))
+        self.hero_var = tk.StringVar(value=cur_hero_label)
+        self.hero_combo = ttk.Combobox(
+            f_hero,
+            textvariable=self.hero_var,
+            values=[format_character_label(e) for e in self.roster],
+            state="readonly",
+            font=("Segoe UI", 10, "bold"),
+            style="Slime.TCombobox",
+            width=56,
+        )
+        self.hero_combo.pack(fill="x", pady=(0, 4))
         tk.Label(
-            f_name, text="Saved automatically • Collision-safe via Peer ID",
+            f_hero,
+            text="Dynamically synced with Set_Hero.ps1, SelectedHero.txt & OnlineSync Hero Metadata",
             font=("Segoe UI", 8), fg=self.muted, bg=self.card,
-        ).pack(side="left")
-
-        # 2. Role (Host / Join)
-        f_role = tk.LabelFrame(
-            body, text=" 2. SESSION ROLE ", font=("Segoe UI", 9, "bold"),
-            fg=self.green, bg=self.card, padx=14, pady=10, relief="solid", bd=1,
-        )
-        f_role.pack(fill="x", pady=(0, 10))
-        self.role_var = tk.StringVar(value=self.profile["role"])
-        tk.Radiobutton(
-            f_role, text="HOST Match (Author Map & Rules in Main Menu Custom Lobby)",
-            variable=self.role_var, value="host", command=self._refresh_role_state,
-            font=("Segoe UI", 9, "bold"), fg=self.text, bg=self.card,
-            activebackground=self.card, activeforeground=self.green, selectcolor=self.input_bg,
         ).pack(anchor="w")
-        tk.Radiobutton(
-            f_role, text="JOIN Match (Connect to Host in Main Menu & Auto-Follow Match Start)",
-            variable=self.role_var, value="join", command=self._refresh_role_state,
-            font=("Segoe UI", 9, "bold"), fg=self.text, bg=self.card,
-            activebackground=self.card, activeforeground=self.cyan, selectcolor=self.input_bg,
-        ).pack(anchor="w", pady=(4, 0))
 
-        # 3. Host Identity / Target
-        f_target = tk.LabelFrame(
-            body, text=" 3. HOST IDENTITY / TARGET ", font=("Segoe UI", 9, "bold"),
-            fg=self.green, bg=self.card, padx=14, pady=10, relief="solid", bd=1,
+        # STEP 2: Player Nickname Input
+        f_name = tk.LabelFrame(
+            body, text=" STEP 2. PLAYER NICKNAME ", font=("Segoe UI", 9, "bold"),
+            fg=self.green, bg=self.card, padx=14, pady=9, relief="solid", bd=1,
         )
-        f_target.pack(fill="x", pady=(0, 10))
-        row_t = tk.Frame(f_target, bg=self.card)
-        row_t.pack(fill="x")
-        self.target_var = tk.StringVar(value=self.profile["host_target"])
-        self.target_entry = tk.Entry(
-            row_t, textvariable=self.target_var, font=("Segoe UI", 10, "bold"),
-            bg=self.input_bg, fg=self.cyan, insertbackground=self.cyan, relief="flat", width=28,
+        f_name.pack(fill="x", pady=(0, 9))
+        self.name_var = tk.StringVar(value=self.profile["display_name"])
+        name_entry = tk.Entry(
+            f_name, textvariable=self.name_var, font=("Segoe UI", 11, "bold"),
+            bg=self.input_bg, fg=self.text, insertbackground=self.green, relief="flat", width=30,
         )
-        self.target_entry.pack(side="left", padx=(0, 8), ipady=3)
-        tk.Button(
-            row_t, text="Use AUTO", command=lambda: self.target_var.set("AUTO"),
-            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.green, relief="flat", padx=8, pady=3,
-        ).pack(side="left", padx=(0, 6))
-        tk.Button(
-            row_t, text="Copy My Host IP", command=self._copy_host_endpoint,
-            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.cyan, relief="flat", padx=8, pady=3,
-        ).pack(side="left")
-        self.target_hint = tk.Label(
-            f_target,
-            text="AUTO = Zero-IP LAN + NAT Room Relay  |  Or enter HostIP:7779 / Host #Tag",
+        name_entry.pack(side="left", padx=(0, 10), ipady=3)
+        name_entry.bind("<FocusOut>", self._on_nickname_blur)
+        tk.Label(
+            f_name, text="Validated & persisted locally • Never blank • Collision-safe #TAG",
             font=("Segoe UI", 8), fg=self.muted, bg=self.card,
-        )
-        self.target_hint.pack(anchor="w", pady=(5, 0))
+        ).pack(side="left")
 
-        # 4. Special Room Code (Normalized Uppercase)
-        f_room = tk.LabelFrame(
-            body, text=" 4. SPECIAL ROOM CODE (NORMALIZED UPPERCASE) ", font=("Segoe UI", 9, "bold"),
-            fg=self.green, bg=self.card, padx=14, pady=10, relief="solid", bd=1,
+        # STEP 3: Explicit Online vs. Offline Mode Selector (+ P2P Bridge Settings)
+        f_mode = tk.LabelFrame(
+            body, text=" STEP 3. GAME & NETWORK MODE (ONLINE P2P vs. OFFLINE SOLO) ",
+            font=("Segoe UI", 9, "bold"), fg=self.green, bg=self.card, padx=14, pady=9, relief="solid", bd=1,
         )
-        f_room.pack(fill="x", pady=(0, 10))
-        row_r = tk.Frame(f_room, bg=self.card)
-        row_r.pack(fill="x")
+        f_mode.pack(fill="x", pady=(0, 9))
+        self.mode_var = tk.StringVar(value=self.profile.get("mode", "online"))
+        mode_row = tk.Frame(f_mode, bg=self.card)
+        mode_row.pack(fill="x", pady=(0, 6))
+        tk.Radiobutton(
+            mode_row,
+            text="ONLINE P2P (Room Code / LAN / MQTT Relay)",
+            variable=self.mode_var, value="online", command=self._refresh_mode_and_role_state,
+            font=("Segoe UI", 9, "bold"), fg=self.green, bg=self.card,
+            activebackground=self.card, activeforeground=self.green, selectcolor=self.input_bg,
+        ).pack(side="left", padx=(0, 18))
+        tk.Radiobutton(
+            mode_row,
+            text="OFFLINE (Solo / Local Bots — Zero Network)",
+            variable=self.mode_var, value="offline", command=self._refresh_mode_and_role_state,
+            font=("Segoe UI", 9, "bold"), fg=self.amber, bg=self.card,
+            activebackground=self.card, activeforeground=self.amber, selectcolor=self.input_bg,
+        ).pack(side="left")
+
+        # Online P2P Sub-settings (Role + Room Code + Host Target)
+        p2p_box = tk.Frame(f_mode, bg="#10161D", padx=10, pady=8, relief="flat")
+        p2p_box.pack(fill="x")
+
+        role_row = tk.Frame(p2p_box, bg="#10161D")
+        role_row.pack(fill="x", pady=(0, 6))
+        tk.Label(role_row, text="Session Role:", font=("Segoe UI", 8, "bold"), fg=self.cyan, bg="#10161D").pack(side="left", padx=(0, 8))
+        self.role_var = tk.StringVar(value=self.profile["role"])
+        self.rb_host = tk.Radiobutton(
+            role_row, text="HOST Match (Author Lobby)",
+            variable=self.role_var, value="host", command=self._refresh_mode_and_role_state,
+            font=("Segoe UI", 8, "bold"), fg=self.text, bg="#10161D",
+            activebackground="#10161D", activeforeground=self.green, selectcolor=self.input_bg,
+        )
+        self.rb_host.pack(side="left", padx=(0, 14))
+        self.rb_join = tk.Radiobutton(
+            role_row, text="JOIN Match (Follow Host)",
+            variable=self.role_var, value="join", command=self._refresh_mode_and_role_state,
+            font=("Segoe UI", 8, "bold"), fg=self.text, bg="#10161D",
+            activebackground="#10161D", activeforeground=self.cyan, selectcolor=self.input_bg,
+        )
+        self.rb_join.pack(side="left")
+
+        row_r = tk.Frame(p2p_box, bg="#10161D")
+        row_r.pack(fill="x", pady=(0, 6))
+        tk.Label(row_r, text="Room Code:", font=("Segoe UI", 8, "bold"), fg=self.muted, bg="#10161D", width=11, anchor="w").pack(side="left")
         self.room_var = tk.StringVar(value=normalize_room_code(self.profile["room_code"]))
         self.room_entry = tk.Entry(
-            row_r, textvariable=self.room_var, font=("Segoe UI", 11, "bold"),
-            bg=self.input_bg, fg=self.green, insertbackground=self.green, relief="flat", width=22,
+            row_r, textvariable=self.room_var, font=("Segoe UI", 10, "bold"),
+            bg=self.input_bg, fg=self.green, insertbackground=self.green, relief="flat", width=18,
         )
-        self.room_entry.pack(side="left", padx=(0, 8), ipady=3)
+        self.room_entry.pack(side="left", padx=(0, 6), ipady=2)
         self.room_entry.bind("<FocusOut>", lambda _e: self.room_var.set(normalize_room_code(self.room_var.get())))
-        tk.Button(
+        self.btn_slimecity = tk.Button(
             row_r, text="SLIMECITY", command=lambda: self.room_var.set("SLIMECITY"),
-            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.green, relief="flat", padx=8, pady=3,
-        ).pack(side="left", padx=(0, 6))
-        tk.Button(
-            row_r, text="Random Code", command=self._generate_code,
-            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.text, relief="flat", padx=8, pady=3,
-        ).pack(side="left", padx=(0, 6))
-        tk.Button(
+            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.green, relief="flat", padx=7, pady=2,
+        )
+        self.btn_slimecity.pack(side="left", padx=(0, 5))
+        self.btn_rand = tk.Button(
+            row_r, text="Random", command=self._generate_code,
+            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.text, relief="flat", padx=7, pady=2,
+        )
+        self.btn_rand.pack(side="left", padx=(0, 5))
+        self.btn_copy_room = tk.Button(
             row_r, text="Copy Code", command=self._copy_room_code,
-            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.cyan, relief="flat", padx=8, pady=3,
-        ).pack(side="left")
+            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.cyan, relief="flat", padx=7, pady=2,
+        )
+        self.btn_copy_room.pack(side="left")
 
-        # Display bar + Launch button
+        row_t = tk.Frame(p2p_box, bg="#10161D")
+        row_t.pack(fill="x")
+        tk.Label(row_t, text="Host Target:", font=("Segoe UI", 8, "bold"), fg=self.muted, bg="#10161D", width=11, anchor="w").pack(side="left")
+        self.target_var = tk.StringVar(value=self.profile["host_target"])
+        self.target_entry = tk.Entry(
+            row_t, textvariable=self.target_var, font=("Segoe UI", 9, "bold"),
+            bg=self.input_bg, fg=self.cyan, insertbackground=self.cyan, relief="flat", width=24,
+        )
+        self.target_entry.pack(side="left", padx=(0, 6), ipady=2)
+        self.btn_auto = tk.Button(
+            row_t, text="Use AUTO", command=lambda: self.target_var.set("AUTO"),
+            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.green, relief="flat", padx=7, pady=2,
+        )
+        self.btn_auto.pack(side="left", padx=(0, 5))
+        self.btn_copy_ip = tk.Button(
+            row_t, text="Copy My Host IP", command=self._copy_host_endpoint,
+            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.cyan, relief="flat", padx=7, pady=2,
+        )
+        self.btn_copy_ip.pack(side="left")
+
+        self.target_hint = tk.Label(
+            p2p_box,
+            text="AUTO = Zero-IP LAN (:7778) + Direct UDP (:7779) + MQTT Relay (:1883)  |  Mock Backend :8088",
+            font=("Segoe UI", 8), fg=self.muted, bg="#10161D",
+        )
+        self.target_hint.pack(anchor="w", pady=(6, 0))
+
+        # STEP 4: Display Bar + Launch Button
         disp_row = tk.Frame(body, bg=self.bg)
-        disp_row.pack(fill="x", pady=(2, 10))
+        disp_row.pack(fill="x", pady=(2, 8))
         self.windowed_var = tk.BooleanVar(value=self.profile.get("windowed", True))
         tk.Checkbutton(
             disp_row, text="Windowed", variable=self.windowed_var,
@@ -581,36 +960,65 @@ class SLiMECOREP2PLauncherUI:
             values=["1280x720", "1600x900", "1920x1080", "2560x1440"],
             state="readonly", width=11,
         ).pack(side="left")
+        self.mode_badge = tk.Label(
+            disp_row, text="READY: ONLINE P2P", font=("Segoe UI", 8, "bold"), fg=self.green, bg=self.bg,
+        )
+        self.mode_badge.pack(side="right")
 
         btn_row = tk.Frame(body, bg=self.bg)
         btn_row.pack(fill="x")
-        tk.Button(
-            btn_row, text="LAUNCH TO MAIN MENU", font=("Impact", 16),
+        self.launch_btn = tk.Button(
+            btn_row, text="4. LAUNCH SLiMECORE (ONLINE P2P)", font=("Impact", 15),
             bg=self.green, fg=self.bg, activebackground="#20FFAB",
-            relief="flat", pady=8, cursor="hand2", command=self._on_launch,
-        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+            relief="flat", pady=9, cursor="hand2", command=self._on_launch,
+        )
+        self.launch_btn.pack(side="left", fill="x", expand=True, padx=(0, 8))
         tk.Button(
-            btn_row, text="CHECK UPDATE", font=("Impact", 13),
+            btn_row, text="CHECK UPDATE", font=("Impact", 12),
             bg=self.cyan, fg=self.bg, activebackground="#33E1FF",
-            relief="flat", padx=14, pady=8, cursor="hand2", command=self._on_check_update,
+            relief="flat", padx=12, pady=9, cursor="hand2", command=self._on_check_update,
         ).pack(side="left", padx=(0, 8))
         tk.Button(
-            btn_row, text="EXIT", font=("Impact", 14),
-            bg="#2A3544", fg=self.text, relief="flat", padx=18, pady=8, command=self.root.quit,
+            btn_row, text="EXIT", font=("Impact", 13),
+            bg="#2A3544", fg=self.text, relief="flat", padx=16, pady=9, command=self.root.quit,
         ).pack(side="right")
 
-    def _refresh_role_state(self):
+    def _on_nickname_blur(self, _event=None):
+        cleaned = sanitize_display_name(self.name_var.get(), "")
+        if cleaned:
+            self.name_var.set(cleaned)
+
+    def _refresh_mode_and_role_state(self):
+        is_online = self.mode_var.get() != "offline"
         is_host = self.role_var.get() == "host"
-        if is_host:
+        online_state = "normal" if is_online else "disabled"
+
+        for w in (self.rb_host, self.rb_join, self.room_entry, self.btn_slimecity, self.btn_rand, self.btn_copy_room, self.btn_copy_ip):
+            w.config(state=online_state)
+
+        if not is_online:
             self.target_entry.config(state="disabled")
+            self.btn_auto.config(state="disabled")
             self.target_hint.config(
-                text=f"Hosting on UDP 0.0.0.0:{DIRECT_UDP_PORT} + Room Relay (Friends can use AUTO or {self.local_ip}:{DIRECT_UDP_PORT})"
+                text="OFFLINE Mode: P2P Bridge disabled (ENABLED=0) • Local Mock Backend on 127.0.0.1:8088 • Zero external traffic"
             )
+            self.mode_badge.config(text="READY: OFFLINE SOLO", fg=self.amber)
+            self.launch_btn.config(text="4. LAUNCH SLiMECORE (OFFLINE)", bg=self.amber, activebackground="#FFD080")
         else:
-            self.target_entry.config(state="normal")
-            self.target_hint.config(
-                text="JOIN Target: keep 'AUTO' for Room-Code discovery, or enter HostIP:7779 / Host #Tag"
-            )
+            self.mode_badge.config(text=f"READY: ONLINE P2P ({'HOST' if is_host else 'JOIN'})", fg=self.green)
+            self.launch_btn.config(text="4. LAUNCH SLiMECORE (ONLINE P2P)", bg=self.green, activebackground="#20FFAB")
+            if is_host:
+                self.target_entry.config(state="disabled")
+                self.btn_auto.config(state="disabled")
+                self.target_hint.config(
+                    text=f"Hosting on UDP 0.0.0.0:{DIRECT_UDP_PORT} + LAN (:7778) + MQTT (:1883) • Friends use AUTO or {self.local_ip}:{DIRECT_UDP_PORT}"
+                )
+            else:
+                self.target_entry.config(state="normal")
+                self.btn_auto.config(state="normal")
+                self.target_hint.config(
+                    text="JOIN Target: keep 'AUTO' for Room-Code discovery (LAN + MQTT), or enter HostIP:7779 / Host #Tag"
+                )
 
     def _generate_code(self):
         words_a = ["SLIME", "NEON", "CORE", "GOO", "TURBO", "HYPER"]
@@ -656,76 +1064,117 @@ class SLiMECOREP2PLauncherUI:
     def _on_launch(self):
         clean_name = sanitize_display_name(self.name_var.get(), "")
         if not clean_name:
-            messagebox.showwarning("Display Name Required", "Please enter a valid Player Display Name.")
+            messagebox.showwarning("Nickname Required", "Please enter a non-blank Player Nickname (letters/numbers).")
+            self.name_var.set(self.profile.get("display_name") or "CoreHunter")
             return
+
+        selected_label = self.hero_var.get()
+        chosen_hero = self.label_to_key.get(selected_label) or resolve_character_key(selected_label, self.roster)
+        chosen_mode = "offline" if self.mode_var.get() == "offline" else "online"
+
         norm_room = normalize_room_code(self.room_var.get(), "")
-        if not norm_room:
-            messagebox.showwarning("Room Code Required", "Please enter a Room Code (e.g. SLIMECITY).")
+        if chosen_mode == "online" and not norm_room:
+            messagebox.showwarning("Room Code Required", "Please enter a Room Code (e.g. SLIMECITY) for Online P2P mode.")
             return
+        if not norm_room:
+            norm_room = "SLIMECITY"
 
         self.name_var.set(clean_name)
         self.room_var.set(norm_room)
+        self.profile["character"] = chosen_hero
         self.profile["display_name"] = clean_name
+        self.profile["mode"] = chosen_mode
         self.profile["role"] = self.role_var.get()
         self.profile["host_target"] = sanitize_host_target(self.target_var.get())
         self.profile["room_code"] = norm_room
         self.profile["windowed"] = bool(self.windowed_var.get())
         self.profile["resolution"] = self.res_var.get()
 
-        if self.profile["role"] == "host":
+        if chosen_mode == "online" and self.profile["role"] == "host":
             self._copy_room_code()
 
         ok, msg = execute_p2p_launch(self.profile, dry_run=False)
         if ok:
-            messagebox.showinfo("SLiMECORE P2P Launched", msg)
+            messagebox.showinfo("SLiMECORE Launched", msg)
             self.root.quit()
         else:
-            messagebox.showerror("SLiMECORE P2P Launch Error", msg)
+            messagebox.showerror("SLiMECORE Launch Error", msg)
 
 
 def run_cli_prompt(prof: dict, dry_run: bool = False):
+    roster = load_character_roster()
     print("==============================================================")
-    print("  SLiMECORE — DOUBLE-CLICK P2P LAUNCHER (CLI MODE)")
+    print("  SLiMECORE — BRANDED P2P & OFFLINE LAUNCHER (CLI MODE)")
     print("==============================================================")
-    raw_name = input(f"1. Player Display Name [{prof['display_name']}]: ").strip()
-    if raw_name:
-        prof["display_name"] = sanitize_display_name(raw_name, prof["display_name"])
-
-    raw_role = input(f"2. Role (host/join) [{prof['role']}]: ").strip().lower()
-    if raw_role in ("host", "join"):
-        prof["role"] = raw_role
-
-    if prof["role"] == "join":
-        raw_target = input(f"3. Host Identity / Target (AUTO or IP:7779) [{prof['host_target']}]: ").strip()
-        if raw_target:
-            prof["host_target"] = sanitize_host_target(raw_target)
+    print("Available Characters:")
+    for idx, entry in enumerate(roster, start=1):
+        print(f"  [{idx:2d}] {entry['key']:<12} — {entry['name']} ({entry['title']})")
+    raw_hero = input(f"\n1. Select Character (# or name) [{prof.get('character', 'Basil')}]: ").strip()
+    if raw_hero:
+        if raw_hero.isdigit() and 1 <= int(raw_hero) <= len(roster):
+            prof["character"] = roster[int(raw_hero) - 1]["key"]
+        else:
+            prof["character"] = resolve_character_key(raw_hero, roster)
     else:
-        prof["host_target"] = "AUTO"
+        prof["character"] = resolve_character_key(prof.get("character", "Basil"), roster)
 
-    raw_room = input(f"4. Special Room Code [{prof['room_code']}]: ").strip()
-    if raw_room:
-        prof["room_code"] = normalize_room_code(raw_room, prof["room_code"])
-    else:
-        prof["room_code"] = normalize_room_code(prof["room_code"])
+    while True:
+        raw_name = input(f"2. Player Nickname [{prof['display_name']}]: ").strip()
+        candidate = sanitize_display_name(raw_name, "") if raw_name else sanitize_display_name(prof["display_name"], "CoreHunter")
+        if candidate:
+            prof["display_name"] = candidate
+            break
+        print("   [!] Nickname cannot be blank. Please enter letters or numbers.")
 
+    raw_mode = input(f"3. Network Mode (online/offline) [{prof.get('mode', 'online')}]: ").strip().lower()
+    if raw_mode in ("online", "offline"):
+        prof["mode"] = raw_mode
+
+    if prof.get("mode") != "offline":
+        raw_role = input(f"   3a. Online Role (host/join) [{prof['role']}]: ").strip().lower()
+        if raw_role in ("host", "join"):
+            prof["role"] = raw_role
+
+        if prof["role"] == "join":
+            raw_target = input(f"   3b. Host Target (AUTO or IP:7779) [{prof['host_target']}]: ").strip()
+            if raw_target:
+                prof["host_target"] = sanitize_host_target(raw_target)
+        else:
+            prof["host_target"] = "AUTO"
+
+        raw_room = input(f"   3c. Special Room Code [{prof['room_code']}]: ").strip()
+        if raw_room:
+            prof["room_code"] = normalize_room_code(raw_room, prof["room_code"])
+        else:
+            prof["room_code"] = normalize_room_code(prof["room_code"])
+
+    print("\n4. Launching SLiMECORE...")
     ok, msg = execute_p2p_launch(prof, dry_run=dry_run)
     print(msg)
     sys.exit(0 if ok else 1)
 
 
 def main():
-    ap = argparse.ArgumentParser(description="SLiMECORE Double-Click P2P Launcher")
+    ap = argparse.ArgumentParser(description="SLiMECORE Branded P2P & Offline Launcher")
     ap.add_argument("--cli", action="store_true", help="Use terminal prompts instead of Tkinter GUI")
     ap.add_argument("--dry-run", action="store_true", help="Validate config + mock backend health without spawning game binary")
-    ap.add_argument("--name", default="")
-    ap.add_argument("--role", default="")
-    ap.add_argument("--target", default="")
-    ap.add_argument("--room", default="")
+    ap.add_argument("--skip-autoupdate", action="store_true", help="Internal flag set after auto-updater self-restart")
+    ap.add_argument("--hero", "--character", dest="hero", default="", help="Character key or name from roster")
+    ap.add_argument("--name", default="", help="Player nickname (validated, never blank)")
+    ap.add_argument("--mode", default="", help="Launch mode: online or offline")
+    ap.add_argument("--role", default="", help="Online session role: host or join")
+    ap.add_argument("--target", default="", help="Host target: AUTO or IP:7779")
+    ap.add_argument("--room", default="", help="Online room code (e.g. SLIMECITY)")
     args = ap.parse_args()
 
+    roster = load_character_roster()
     prof = load_profile()
+    if args.hero:
+        prof["character"] = resolve_character_key(args.hero, roster)
     if args.name:
         prof["display_name"] = sanitize_display_name(args.name, prof["display_name"])
+    if args.mode.lower() in ("online", "offline"):
+        prof["mode"] = args.mode.lower()
     if args.role.lower() in ("host", "join"):
         prof["role"] = args.role.lower()
     if args.target:

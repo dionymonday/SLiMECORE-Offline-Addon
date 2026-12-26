@@ -226,25 +226,56 @@ if ($PatchOnly) {
     exit 0
 }
 
-# Record current GitHub commit SHA for Auto-Updater (best-effort, non-blocking if offline)
+# Record current GitHub commit SHA + BuildUtc for Smart Auto-Updater (preserves newer local builds & works offline)
 try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $saveGamesDir = Join-Path $TargetDir "GASShooter\Saved\SaveGames"
     if (-not (Test-Path -LiteralPath $saveGamesDir)) {
         New-Item -ItemType Directory -Path $saveGamesDir -Force | Out-Null
     }
     $verPath = Join-Path $saveGamesDir "addon_version.txt"
-    $ci = Invoke-RestMethod -Uri "https://api.github.com/repos/dionymonday/SLiMECORE-Offline-Addon/commits/main" -Headers @{ "User-Agent" = "SLiMECORE-Offline-Installer" } -TimeoutSec 4 -ErrorAction Stop
-    if ($ci -and $ci.sha) {
-        [System.IO.File]::WriteAllLines($verPath, @([string]$ci.sha, "Installed: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"))
+    $hasExistingBuildUtc = $false
+    if (Test-Path -LiteralPath $verPath) {
+        $existingVer = Get-Content -LiteralPath $verPath -Raw -ErrorAction SilentlyContinue
+        if ($existingVer -and ($existingVer -match 'BuildUtc:\s*\S+')) {
+            $hasExistingBuildUtc = $true
+        }
+    }
+    if (-not $hasExistingBuildUtc) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $wroteRemote = $false
+        try {
+            $ci = Invoke-RestMethod -Uri "https://api.github.com/repos/dionymonday/SLiMECORE-Offline-Addon/commits/main" -Headers @{ "User-Agent" = "SLiMECORE-Offline-Installer" } -TimeoutSec 4 -ErrorAction Stop
+            if ($ci -and $ci.sha) {
+                $cUtc = if ($ci.commit -and $ci.commit.committer -and $ci.commit.committer.date) { [string]$ci.commit.committer.date } else { (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") }
+                [System.IO.File]::WriteAllLines($verPath, @([string]$ci.sha, "BuildUtc: $cUtc", "Installed: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"))
+                $wroteRemote = $true
+            }
+        } catch {}
+        if (-not $wroteRemote -and (-not (Test-Path -LiteralPath $verPath))) {
+            $nowUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            [System.IO.File]::WriteAllLines($verPath, @("local-portable", "BuildUtc: $nowUtc", "Installed: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"))
+        }
     }
 } catch {}
 
-# Step 3: Optional Desktop Shortcuts (Offline Suite + Double-Click Online P2P Launcher)
+# Step 3: Optional Desktop Shortcuts (Play SLiMECORE + Offline Suite)
 Write-Host "[3/3] Creating Desktop Shortcuts..." -ForegroundColor Cyan
 try {
     $desktop = [Environment]::GetFolderPath("Desktop")
     $wsh = New-Object -ComObject WScript.Shell
+
+    $playBat = Join-Path $TargetDir "PLAY_THE_GAME.bat"
+    if (-not (Test-Path -LiteralPath $playBat)) { $playBat = Join-Path $TargetDir "SLiMECORE_P2P.bat" }
+    if (-not (Test-Path -LiteralPath $playBat)) { $playBat = Join-Path $TargetDir "Launch_SLiMECORE_P2P.bat" }
+    if (Test-Path -LiteralPath $playBat) {
+        $mainLnk = Join-Path $desktop "Play SLiMECORE.lnk"
+        $scMain = $wsh.CreateShortcut($mainLnk)
+        $scMain.TargetPath = $playBat
+        $scMain.WorkingDirectory = $TargetDir
+        $scMain.IconLocation = "$exePath,0"
+        $scMain.Description = "Play SLiMECORE (Character Select + Online P2P & Offline Mode)"
+        $scMain.Save()
+    }
 
     $lnkPath = Join-Path $desktop "SLiMECORE Offline.lnk"
     $sc = $wsh.CreateShortcut($lnkPath)
@@ -254,34 +285,27 @@ try {
     $sc.Description = "Launch SLiMECORE Offline & LAN Multiplayer"
     $sc.Save()
 
-    $p2pBat = Join-Path $TargetDir "Launch_SLiMECORE_P2P.bat"
-    if (Test-Path -LiteralPath $p2pBat) {
-        $p2pLnk = Join-Path $desktop "SLiMECORE Online P2P.lnk"
-        $sc2 = $wsh.CreateShortcut($p2pLnk)
-        $sc2.TargetPath = $p2pBat
-        $sc2.WorkingDirectory = $TargetDir
-        $sc2.IconLocation = "$exePath,0"
-        $sc2.Description = "Launch SLiMECORE Double-Click Online P2P Multiplayer"
-        $sc2.Save()
-    }
-    Write-Host "      [OK] Created 'SLiMECORE Offline' & 'SLiMECORE Online P2P' shortcuts on your Desktop!" -ForegroundColor Green
+    Write-Host "      [OK] Created 'Play SLiMECORE' shortcut on your Desktop!" -ForegroundColor Green
 } catch {
     Write-Host "      [Note] Skipped Desktop shortcut creation: $_" -ForegroundColor Yellow
 }
 
+$entryBat = Join-Path $TargetDir "PLAY_THE_GAME.bat"
+if (-not (Test-Path -LiteralPath $entryBat)) { $entryBat = Join-Path $TargetDir "SLiMECORE_P2P.bat" }
+if (-not (Test-Path -LiteralPath $entryBat)) { $entryBat = Join-Path $TargetDir "Launch_SLiMECORE_Offline.bat" }
+
 Write-Host ""
 Write-Host "===============================================================================" -ForegroundColor Cyan
-Write-Host "  SETUP COMPLETE! SLiMECORE IS NOW 100% READY FOR OFFLINE & LAN MULTIPLAYER!   " -ForegroundColor Green
+Write-Host "  SETUP COMPLETE! SLiMECORE IS READY FOR ONLINE P2P & OFFLINE PLAY!            " -ForegroundColor Green
 Write-Host "===============================================================================" -ForegroundColor Cyan
-Write-Host "  Location : $TargetDir" -ForegroundColor White
-Write-Host "  Launcher : Launch_SLiMECORE_Offline.bat  (or CorehunterStudio.exe)" -ForegroundColor White
+Write-Host "  Location      : $TargetDir" -ForegroundColor White
+Write-Host "  Play The Game : $entryBat" -ForegroundColor Green
 Write-Host "===============================================================================" -ForegroundColor Cyan
 
 if (-not $NoPrompt) {
     Write-Host ""
-    $ans = Read-Host "Would you like to launch SLiMECORE Offline Launcher now? [Y/n]"
-    if ([string]::IsNullOrWhiteSpace($ans) -or $ans.Trim().ToUpper().StartsWith("Y")) {
-        $bat = Join-Path $TargetDir "Launch_SLiMECORE_Offline.bat"
-        Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"`"$bat`"`"" -WorkingDirectory $TargetDir
+    $ans = Read-Host "[Y/N] Launch the game now?"
+    if ((-not [string]::IsNullOrWhiteSpace($ans)) -and $ans.Trim().ToUpper().StartsWith("Y")) {
+        Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"`"$entryBat`"`"" -WorkingDirectory $TargetDir
     }
 }

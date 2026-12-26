@@ -6,12 +6,12 @@ Welcome to the standalone **Offline & Online P2P Add-On** for **SLiMECORE** (`SL
 
 ## 🚀 1. Quick Start
 
-Inside your `SLIMECORE Playtest` folder (or on your Desktop after running `Install_Steam_Addon.bat`), you have three ways to launch:
+Inside your `SLIMECORE Playtest` folder (or on your Desktop after running `Setup_SLiMECORE_Node.bat` / `Install_Steam_Addon.bat`), you have three ways to launch:
 
-1. **Option A: Double-Click Online P2P Multiplayer (`Launch_SLiMECORE_P2P.bat` — Recommended for Friends!)**
-   - Double-click **`Launch_SLiMECORE_P2P.bat`** (or the **`SLiMECORE Online P2P`** Desktop shortcut).
-   - Automatically checks GitHub for the latest build on startup (`<1s` if offline or already up to date; zero Python or Git install required).
-   - Enter your **Player Display Name**, pick **`HOST Match`** or **`JOIN Match`**, set **Host Target** (`AUTO` or `HostIP:7779`), enter a **Room Code** (e.g. **`SLIMECITY`**), and launch straight into the **Main Menu**!
+1. **Option A: Branded 4-Step P2P & Offline Launcher (`PLAY_THE_GAME.bat` / `SLiMECORE_P2P.bat` — Recommended!)**
+   - Double-click **`PLAY_THE_GAME.bat`** (or **`Play SLiMECORE`** on your Desktop).
+   - Smart update check verifies your local `addon_manifest.json` hashes first — if already current (or offline), it skips downloading completely in `<1s` and never drops files into `Downloads`.
+   - Follow the 4 steps top-to-bottom: **(1) Select Character** (18-hero roster) → **(2) Player Nickname** (validated & persisted) → **(3) ONLINE P2P or OFFLINE Mode** → **(4) LAUNCH SLiMECORE**!
 2. **Option B: Offline Solo & AI Bot Menu (`Launch_SLiMECORE_Offline.bat`)**
    - Double-click **`Launch_SLiMECORE_Offline.bat`** (or press **`[P]`** inside it to open the P2P Suite).
    - Press **`[H]`** to choose your Hero, then press **`[1]`** for full offline Main Menu modes, **`[A]`/`[M]`** for 3v3 Bot Scrimmages, or **`[U]`** to manually check GitHub updates.
@@ -133,11 +133,12 @@ SLiMECORE features high-speed slime locomotion and propulsion physics:
 
 ---
 
-## 🌐 7. How to Play Online & LAN Multiplayer with Friends (`Launch_SLiMECORE_P2P.bat`)
+## 🌐 7. How to Play Online & LAN Multiplayer with Friends (`PLAY_THE_GAME.bat` / `SLiMECORE_P2P.bat`)
 
-### Step 0: Keep Everyone on the Same Build (Automatic Updates)
-- Both you and your friends automatically pull the latest files from **`https://github.com/dionymonday/SLiMECORE-Offline-Addon`** whenever you open **`Launch_SLiMECORE_P2P.bat`**, **`Launch_SLiMECORE_Offline.bat`**, or **`Update_SLiMECORE_Addon.bat`**.
-- Check the header of the P2P Launcher window to confirm everyone shows the exact same **`GitHub Build`** short-SHA (click **`CHECK UPDATE`** if anyone is behind).
+### Step 0: Painless 2nd-PC Setup & Smart Skip-If-Current Updates
+- Moving your game folder onto a 2nd PC? Double-click **`Setup_SLiMECORE_Node.bat`** once to verify all 10 readiness checks, mint a unique non-colliding Peer ID, and generate **`PLAY_THE_GAME.bat`** + **`HOW_TO_PLAY.txt`**.
+- Both you and your friends check **`https://github.com/dionymonday/SLiMECORE-Offline-Addon`** on startup; if local SHA-256 hashes already match, the download is skipped completely.
+- Check the header of the `SLiMECORE P2P` window to confirm everyone shows the exact same **`Build`** short-SHA (click **`CHECK UPDATE`** if anyone is behind).
 
 ### Mode A: Zero-IP Room Code Play (Works Over Wi-Fi LAN & Internet NAT!)
 1. **The Host:**

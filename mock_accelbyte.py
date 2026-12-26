@@ -184,11 +184,17 @@ def _get_live_config_sheets_directory():
 
 def _get_save_directory():
     base = os.path.dirname(os.path.abspath(__file__))
+    if os.path.isdir(os.path.join(base, "GASShooter", "Binaries")):
+        d = os.path.join(base, "GASShooter", "Saved", "SaveGames")
+        os.makedirs(d, exist_ok=True)
+        return d
+    if os.path.isdir(os.path.join(base, "SLIMECORE Playtest", "GASShooter", "Binaries")):
+        d = os.path.join(base, "SLIMECORE Playtest", "GASShooter", "Saved", "SaveGames")
+        os.makedirs(d, exist_ok=True)
+        return d
     candidates = [
-        os.path.join(base, "SLIMECORE Playtest", "GASShooter", "Saved", "SaveGames"),
         os.path.join(base, "GASShooter", "Saved", "SaveGames"),
         os.path.join(base, "Saved", "SaveGames"),
-        os.path.join("F:\\Slime core core files", "SLIMECORE Playtest", "GASShooter", "Saved", "SaveGames"),
     ]
     for d in candidates:
         try:

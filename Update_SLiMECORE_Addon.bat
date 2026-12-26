@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title SLiMECORE — Grab Latest GitHub Update
+title SLiMECORE — Smart Update Check (Skip-If-Current)
 color 0B
 cd /d "%~dp0"
 
@@ -26,9 +26,11 @@ if not defined UPDATER_PS1 (
 )
 
 if defined TARGET_DIR (
-    powershell -ExecutionPolicy Bypass -NoProfile -File "!UPDATER_PS1!" -TargetDir "!TARGET_DIR!"
+    powershell.exe -ExecutionPolicy Bypass -NoProfile -File "!UPDATER_PS1!" -TargetDir "!TARGET_DIR!" %*
 ) else (
-    powershell -ExecutionPolicy Bypass -NoProfile -File "!UPDATER_PS1!"
+    powershell.exe -ExecutionPolicy Bypass -NoProfile -File "!UPDATER_PS1!" %*
 )
+set "RC=!ERRORLEVEL!"
 echo.
-pause
+if /i not "%~1"=="-AutoStartup" pause
+exit /b !RC!
