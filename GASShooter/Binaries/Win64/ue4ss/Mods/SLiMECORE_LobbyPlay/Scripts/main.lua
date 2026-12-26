@@ -6,19 +6,31 @@ local function Log(msg)
     print(LOG_PREFIX .. tostring(msg) .. "\n")
 end
 
-local TRIGGER_PATHS = {
+local ENV_SYNC_DIR = os.getenv("SLIMECORE_SYNC_DIR") or ""
+local ENV_SAVE_GAMES_DIR = ""
+if #ENV_SYNC_DIR > 0 then
+    ENV_SAVE_GAMES_DIR = (ENV_SYNC_DIR:gsub("[/\\]OnlineSync[/\\]?$", "")) .. "\\SaveGames"
+end
+
+local TRIGGER_PATHS = {}
+if #ENV_SAVE_GAMES_DIR > 0 then
+    TRIGGER_PATHS[#TRIGGER_PATHS + 1] = ENV_SAVE_GAMES_DIR .. "\\pending_match_travel.txt"
+end
+for _, p in ipairs({
     "..\\..\\..\\Saved\\SaveGames\\pending_match_travel.txt",
     "..\\..\\Saved\\SaveGames\\pending_match_travel.txt",
     "GASShooter\\Saved\\SaveGames\\pending_match_travel.txt",
-    "F:\\Slime core core files\\SLIMECORE Playtest\\GASShooter\\Saved\\SaveGames\\pending_match_travel.txt",
-}
+}) do TRIGGER_PATHS[#TRIGGER_PATHS + 1] = p end
 
-local SOLO_BOOT_PATHS = {
+local SOLO_BOOT_PATHS = {}
+if #ENV_SAVE_GAMES_DIR > 0 then
+    SOLO_BOOT_PATHS[#SOLO_BOOT_PATHS + 1] = ENV_SAVE_GAMES_DIR .. "\\pending_solo_boot_travel.txt"
+end
+for _, p in ipairs({
     "..\\..\\..\\Saved\\SaveGames\\pending_solo_boot_travel.txt",
     "..\\..\\Saved\\SaveGames\\pending_solo_boot_travel.txt",
     "GASShooter\\Saved\\SaveGames\\pending_solo_boot_travel.txt",
-    "F:\\Slime core core files\\SLIMECORE Playtest\\GASShooter\\Saved\\SaveGames\\pending_solo_boot_travel.txt",
-}
+}) do SOLO_BOOT_PATHS[#SOLO_BOOT_PATHS + 1] = p end
 
 local function Trim(s)
     if not s then return "" end
@@ -79,24 +91,27 @@ local function RunExecOnLocalPC(cmd)
 end
 
 local function GetConfiguredTeam()
-    local cfgPaths = {
+    local cfgPaths = {}
+    if #ENV_SYNC_DIR > 0 then
+        cfgPaths[#cfgPaths + 1] = ENV_SYNC_DIR .. "\\sync_config.txt"
+    end
+    for _, p in ipairs({
         "..\\..\\..\\Saved\\OnlineSync\\sync_config.txt",
         "..\\..\\Saved\\OnlineSync\\sync_config.txt",
         "GASShooter\\Saved\\OnlineSync\\sync_config.txt",
-        "F:\\Slime core core files\\SLIMECORE Playtest\\GASShooter\\Saved\\OnlineSync\\sync_config.txt",
-    }
+    }) do cfgPaths[#cfgPaths + 1] = p end
     for _, path in ipairs(cfgPaths) do
         local f = io.open(path, "r")
         if f then
             local content = f:read("*a")
             f:close()
             if content and content:match("ENABLED=1") then
-                local t = content:match("TEAM=(%d+)")
-                if t then return t end
+                local t = content:match("TEAM=(-?%d+)")
+                if t and tonumber(t) ~= -1 then return t end
             end
         end
     end
-    return "0"
+    return nil
 end
 
 local lastTraveledMap = ""
@@ -134,7 +149,10 @@ local function TravelToMap(mapPath, extraCmds)
             -- Automatically apply team/input unstick once the match map finishes loading
             ExecuteWithDelay(4500, function()
                 RunExecOnLocalPC("CHEAT_SetInputModeGameOnly")
-                RunExecOnLocalPC("CHEAT_SetTeam " .. team)
+                -- Only apply a launch-authored team; host/join teams are authored in-game.
+                if team then
+                    RunExecOnLocalPC("CHEAT_SetTeam " .. team)
+                end
                 RunExecOnLocalPC("ResetIgnoreMoveInput")
                 RunExecOnLocalPC("ResetIgnoreLookInput")
                 if extraCmds and #extraCmds > 0 then
@@ -176,11 +194,15 @@ pcall(function()
                 if not inMainMenu then return end
                 local arenaMap = "/Game/Maps/Assault/Meta_Assault_AI"
                 Log("F6 Escape Hatch pressed in Main Menu -> launching PvP Arena " .. arenaMap)
-                local outPaths = {
+                local outPaths = {}
+                if #ENV_SYNC_DIR > 0 then
+                    outPaths[#outPaths + 1] = ENV_SYNC_DIR .. "\\outgoing_travel.txt"
+                end
+                for _, p in ipairs({
                     "..\\..\\..\\Saved\\OnlineSync\\outgoing_travel.txt",
                     "..\\..\\Saved\\OnlineSync\\outgoing_travel.txt",
                     "GASShooter\\Saved\\OnlineSync\\outgoing_travel.txt",
-                }
+                }) do outPaths[#outPaths + 1] = p end
                 for _, op in ipairs(outPaths) do
                     local f = io.open(op, "w")
                     if f then

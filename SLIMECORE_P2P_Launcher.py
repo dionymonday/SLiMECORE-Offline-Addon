@@ -119,7 +119,9 @@ def load_profile() -> dict:
     if not default_name:
         default_name = os.environ.get("USERNAME", "CoreHunter")
 
+    cur_machine = socket.gethostname().strip().upper()
     prof = {
+        "machine_id": cur_machine,
         "display_name": sanitize_display_name(default_name, "CoreHunter"),
         "peer_id": uuid.uuid4().hex[:10],
         "role": "host",
@@ -132,21 +134,30 @@ def load_profile() -> dict:
         try:
             loaded = json.loads(open(PROFILE_PATH, "r", encoding="utf-8").read())
             if isinstance(loaded, dict):
-                if loaded.get("display_name"):
-                    prof["display_name"] = sanitize_display_name(loaded["display_name"], prof["display_name"])
-                raw_pid = re.sub(r"[^0-9a-fA-F]", "", str(loaded.get("peer_id", ""))).lower()
-                if len(raw_pid) >= 10:
-                    prof["peer_id"] = raw_pid[:10]
-                if str(loaded.get("role", "")).lower() in ("host", "join"):
-                    prof["role"] = str(loaded["role"]).lower()
-                if loaded.get("host_target"):
-                    prof["host_target"] = sanitize_host_target(loaded["host_target"])
+                saved_machine = str(loaded.get("machine_id", "")).strip().upper()
+                same_machine = bool(saved_machine and saved_machine == cur_machine)
                 if loaded.get("room_code"):
                     prof["room_code"] = normalize_room_code(loaded["room_code"])
                 if isinstance(loaded.get("windowed"), bool):
                     prof["windowed"] = loaded["windowed"]
                 if isinstance(loaded.get("resolution"), str) and "x" in loaded["resolution"]:
                     prof["resolution"] = loaded["resolution"]
+                if same_machine:
+                    if loaded.get("display_name"):
+                        prof["display_name"] = sanitize_display_name(loaded["display_name"], prof["display_name"])
+                    raw_pid = re.sub(r"[^0-9a-fA-F]", "", str(loaded.get("peer_id", ""))).lower()
+                    if len(raw_pid) >= 10:
+                        prof["peer_id"] = raw_pid[:10]
+                    if str(loaded.get("role", "")).lower() in ("host", "join"):
+                        prof["role"] = str(loaded["role"]).lower()
+                    if loaded.get("host_target"):
+                        prof["host_target"] = sanitize_host_target(loaded["host_target"])
+                else:
+                    # Copied folder onto a new PC -> mint fresh peerId & default to JOIN + PC's local username!
+                    prof["display_name"] = sanitize_display_name(os.environ.get("USERNAME", "CoreHunter"), "CoreHunter")
+                    prof["peer_id"] = uuid.uuid4().hex[:10]
+                    prof["role"] = "join"
+                    prof["host_target"] = "AUTO"
         except Exception:
             pass
     return prof
@@ -154,6 +165,7 @@ def load_profile() -> dict:
 
 def save_profile(prof: dict):
     os.makedirs(SAVE_GAMES_DIR, exist_ok=True)
+    prof["machine_id"] = socket.gethostname().strip().upper()
     clean_name = sanitize_display_name(prof.get("display_name", ""), "CoreHunter")
     prof["display_name"] = clean_name
     prof["room_code"] = normalize_room_code(prof.get("room_code", "SLIMECITY"))

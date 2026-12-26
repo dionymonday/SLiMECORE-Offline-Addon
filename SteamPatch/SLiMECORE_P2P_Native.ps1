@@ -86,7 +86,9 @@ if (Test-Path -LiteralPath $NamePath) {
     if ($n -and $n.Trim()) { $DefaultName = $n.Trim() }
 }
 
+$CurMachine = ([string]$env:COMPUTERNAME).Trim().ToUpperInvariant()
 $Profile = @{
+    machine_id   = $CurMachine
     display_name = Sanitize-DisplayName $DefaultName
     peer_id      = [Guid]::NewGuid().ToString("N").Substring(0, 10)
     role         = "host"
@@ -99,13 +101,23 @@ $Profile = @{
 if (Test-Path -LiteralPath $ProfilePath) {
     try {
         $j = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
-        if ($j.display_name) { $Profile.display_name = Sanitize-DisplayName $j.display_name }
-        if ($j.peer_id -and $j.peer_id.Length -ge 10) { $Profile.peer_id = ($j.peer_id -replace '[^0-9a-fA-F]','').ToLower().Substring(0, 10) }
-        if ($j.role -in @("host", "join")) { $Profile.role = $j.role }
-        if ($j.host_target) { $Profile.host_target = Sanitize-Target $j.host_target }
+        $savedMachine = if ($j.machine_id) { ([string]$j.machine_id).Trim().ToUpperInvariant() } else { "" }
+        $sameMachine  = ($savedMachine -and ($savedMachine -eq $CurMachine))
         if ($j.room_code) { $Profile.room_code = Normalize-RoomCode $j.room_code }
         if ($null -ne $j.windowed) { $Profile.windowed = [bool]$j.windowed }
         if ($j.resolution) { $Profile.resolution = [string]$j.resolution }
+        if ($sameMachine) {
+            if ($j.display_name) { $Profile.display_name = Sanitize-DisplayName $j.display_name }
+            if ($j.peer_id -and $j.peer_id.Length -ge 10) { $Profile.peer_id = ($j.peer_id -replace '[^0-9a-fA-F]','').ToLower().Substring(0, 10) }
+            if ($j.role -in @("host", "join")) { $Profile.role = $j.role }
+            if ($j.host_target) { $Profile.host_target = Sanitize-Target $j.host_target }
+        } else {
+            # Folder was copied onto a second PC -> mint brand-new peerId & default to JOIN
+            $Profile.display_name = Sanitize-DisplayName $env:USERNAME
+            $Profile.peer_id      = [Guid]::NewGuid().ToString("N").Substring(0, 10)
+            $Profile.role         = "join"
+            $Profile.host_target  = "AUTO"
+        }
     } catch {}
 }
 
@@ -339,6 +351,7 @@ $BtnLaunch.Add_Click({
     $roleStr   = if ($RbHost.Checked) { "host" } else { "join" }
     $targetStr = if ($roleStr -eq "host") { "AUTO" } else { Sanitize-Target $TxtTarget.Text }
 
+    $Profile.machine_id   = $CurMachine
     $Profile.display_name = $cleanName
     $Profile.role         = $roleStr
     $Profile.host_target  = $targetStr
