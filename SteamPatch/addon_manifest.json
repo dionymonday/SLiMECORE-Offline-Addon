@@ -1,8 +1,8 @@
 {
     "schema_version":  1,
-    "commit_sha":  "3be8a3428b3d4ef232063a460b8bc9fe6143c655",
-    "build_utc":  "2026-12-26T18:44:17Z",
-    "generated_utc":  "2026-12-26T20:18:39Z",
+    "commit_sha":  "9eb8d030e6568e78199c8c3cfcef2b12ebe15d94",
+    "build_utc":  "2026-12-27T18:31:49Z",
+    "generated_utc":  "2026-12-27T18:31:49Z",
     "files":  {
                   "SLiMECORE_P2P.bat":  {
                                             "sha256":  "c9071bb7b22dbbb242ee3310b19156661db4a5d8235a1265391768b2b245ce11",
@@ -13,16 +13,16 @@
                                             "size":  584
                                         },
                   "SLIMECORE_P2P_Launcher.py":  {
-                                                    "sha256":  "c2c6243094f155a28e12420ad317e75d827469b168c0478dfdde353e16b00645",
-                                                    "size":  53849
+                                                    "sha256":  "36e88c28dbd006a7d79af5c415c3f8ac4b702fd4ee48ab3249749c56e8bf3e3b",
+                                                    "size":  56127
                                                 },
                   "SLiMECORE_P2P_Bridge.py":  {
-                                                  "sha256":  "3000fa681155a990b1d60564ad513259b3864c6ac1ad507cc6f881725c698d03",
-                                                  "size":  40754
+                                                  "sha256":  "1a8e67e5e9b6a08aa1388d4fb92589d1a2e748c54c39d6ad0c7bdd40c9c2cdab",
+                                                  "size":  68167
                                               },
                   "mock_accelbyte.py":  {
-                                            "sha256":  "82f90244efb8abb1c6101a79e687330e973bb10bf5c36081c269e7c29b892ad8",
-                                            "size":  58980
+                                            "sha256":  "5418e7c2e02d33c345589fe96809ad0d00390875834b7cafd59fd99098ca7ed5",
+                                            "size":  61810
                                         },
                   "Set_Hero.ps1":  {
                                        "sha256":  "277ba62509292fea63118c2f3bce50c1ef8ce0d9e32f3b14bdfbb6999fa77421",
