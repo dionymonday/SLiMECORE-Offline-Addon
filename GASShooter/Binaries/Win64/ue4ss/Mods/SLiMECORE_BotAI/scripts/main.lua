@@ -14,6 +14,43 @@ local tickCount = 0
 local inBotTick = false
 local startupDelayTicks = 10 -- ~15s at 1.5s interval so map + bots finish spawning cleanly
 
+local function IsP2PNonHostOrStopped()
+    local envDir = os.getenv("SLIMECORE_SYNC_DIR") or ""
+    local candidates = {}
+    if #envDir > 0 then
+        candidates[#candidates + 1] = envDir .. "\\sync_config.txt"
+    end
+    candidates[#candidates + 1] = "..\\..\\..\\Saved\\OnlineSync\\sync_config.txt"
+    candidates[#candidates + 1] = "..\\..\\Saved\\OnlineSync\\sync_config.txt"
+    candidates[#candidates + 1] = "GASShooter\\Saved\\OnlineSync\\sync_config.txt"
+    for _, p in ipairs(candidates) do
+        local f = io.open(p, "r")
+        if f then
+            local txt = f:read("*a") or ""
+            f:close()
+            if txt:match("ENABLED=1") then
+                -- In Online P2P, only the Host runs the tactical AI/objective director (prevents joiner AI divergence)
+                if txt:match("ROLE=JOIN") then
+                    return true
+                end
+            end
+            return false
+        end
+    end
+    return false
+end
+
+local function IsBrainRunningOnController(ctrl)
+    local running = true
+    pcall(function()
+        local brain = ctrl.BrainComponent
+        if brain and brain:IsValid() and brain.IsRunning then
+            running = (brain:IsRunning() == true)
+        end
+    end)
+    return running
+end
+
 -- Per-bot tracking by controller FullName
 local botMemory = {} -- fn -> { lastX, lastY, lastZ, stuckCount, lastObjectiveIdx }
 local stats = {
@@ -98,6 +135,14 @@ local function GatherObjectives()
         end
     end)
 
+    table.sort(corewalkers, function(a, b)
+        if math.abs(a.loc.X - b.loc.X) > 1.0 then return a.loc.X < b.loc.X end
+        return a.loc.Y < b.loc.Y
+    end)
+    table.sort(captures, function(a, b)
+        if math.abs(a.loc.X - b.loc.X) > 1.0 then return a.loc.X < b.loc.X end
+        return a.loc.Y < b.loc.Y
+    end)
     return corewalkers, captures
 end
 
@@ -129,10 +174,11 @@ local function GatherVisibleEnemy(ctrl, myPawn, myLoc, myTeam, allPawns)
 end
 
 local function RunBotDirectorTick()
+    if IsP2PNonHostOrStopped() then return end
     local ctrls = FindAllOf("AIController_MTRB_C")
     if not ctrls or #ctrls == 0 then return end
 
-    -- Gather active bot pawns for LOS target swapping
+    -- Gather active bot pawns for LOS target swapping (skip OnlineSync PvP proxy pawns whose BrainComponent is stopped)
     local allPawns = {}
     local activeCtrls = {}
     for _, ctrl in ipairs(ctrls) do
@@ -143,12 +189,14 @@ local function RunBotDirectorTick()
                 pcall(function() pawn = ctrl:K2_GetPawn() end)
                 if pawn and pawn:IsValid() then
                     local loc = SafeGetLoc(pawn)
-                    -- Skip bots still sitting in the Locker Room (Z > 4000)
+                    -- Skip bots still sitting in the Locker Room (Z > 4000) or parked underground (Z < -4000)
                     if loc and loc.Z < 3000 and loc.Z > -4000 then
                         local team = GetControllerTeam(ctrl)
                         local okPfn, pfn = pcall(function() return pawn:GetFullName() end)
                         allPawns[#allPawns + 1] = { actor = pawn, loc = loc, team = team, fn = okPfn and pfn or "" }
-                        activeCtrls[#activeCtrls + 1] = { ctrl = ctrl, fn = fn, pawn = pawn, loc = loc, team = team }
+                        if IsBrainRunningOnController(ctrl) then
+                            activeCtrls[#activeCtrls + 1] = { ctrl = ctrl, fn = fn, pawn = pawn, loc = loc, team = team }
+                        end
                     end
                 end
             end

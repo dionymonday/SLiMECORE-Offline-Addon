@@ -53,7 +53,11 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
         self.handle_endpoint('PUT')
 
     def handle_endpoint(self, method):
-        content_len = int(self.headers.get('Content-Length', 0))
+        try:
+            content_len = int(self.headers.get('Content-Length', 0) or 0)
+        except (ValueError, TypeError):
+            content_len = 0
+        content_len = max(0, min(content_len, 1_048_576))
         body = self.rfile.read(content_len).decode('utf-8', errors='ignore') if content_len > 0 else ""
 
         path = self.path
@@ -351,6 +355,7 @@ class SLiMECORELauncherApp:
             bd=1
         )
         mode_frame.pack(fill="x", pady=(0, 15))
+        self.mode_frame = mode_frame
 
         self.selected_map = tk.StringVar(value="/Game/Maps/SET_Training/BasicTraining/Basic_Training_P")
 
@@ -394,6 +399,7 @@ class SLiMECORELauncherApp:
             bd=1
         )
         hero_frame.pack(fill="x", pady=(0, 15))
+        self.hero_frame = hero_frame
 
         cur_hero_key, cur_hero_data = control_manager.get_current_hero() if control_manager else ("Anise", {"name": "Anise", "title": "Starter / Default Hero"})
         self.selected_hero = tk.StringVar(value=cur_hero_key)
@@ -461,6 +467,7 @@ class SLiMECORELauncherApp:
             bd=1
         )
         session_frame.pack(fill="x", pady=(0, 15))
+        self.session_frame = session_frame
 
         self.net_mode = tk.StringVar(value="solo")
 
@@ -676,6 +683,12 @@ class SLiMECORELauncherApp:
 
     def toggle_ip_entry(self):
         mode = self.net_mode.get()
+        if mode in ("host", "join"):
+            self.mode_frame.pack_forget()
+            self.hero_frame.pack_forget()
+        else:
+            self.mode_frame.pack(fill="x", pady=(0, 15), before=self.hero_frame)
+            self.hero_frame.pack(fill="x", pady=(0, 15), before=self.session_frame)
         if mode in ("host", "join"):
             self.join_ip_entry.config(state="normal")
             self.gen_code_btn.config(state="normal" if mode == "host" else "disabled")
@@ -1048,15 +1061,16 @@ class SLiMECORELauncherApp:
         res_x = res_parts[0] if len(res_parts) == 2 else "1920"
         res_y = res_parts[1] if len(res_parts) == 2 else "1080"
 
-        # Apply selected hero prior to launch
-        hero_name = "Basil"
-        if control_manager and hasattr(self, 'selected_hero'):
-            hero_name = self.selected_hero.get()
-            success, msg = control_manager.set_current_hero(hero_name)
-            print(f"[Launcher] {msg}")
-
-        # Map / Network Mode arguments
         mode = self.net_mode.get()
+        # Apply selected hero prior to launch (solo only; host/join hero is authored in-game)
+        if mode not in ("host", "join"):
+            hero_name = "Basil"
+            if control_manager and hasattr(self, 'selected_hero'):
+                hero_name = self.selected_hero.get()
+                success, msg = control_manager.set_current_hero(hero_name)
+                print(f"[Launcher] {msg}")
+        else:
+            hero_name = "Basil"
         sync_dir = os.path.join(GAME_ROOT, "GASShooter", "Saved", "OnlineSync")
         save_games_dir = os.path.join(GAME_ROOT, "GASShooter", "Saved", "SaveGames")
         os.makedirs(sync_dir, exist_ok=True)
@@ -1083,9 +1097,6 @@ class SLiMECORELauncherApp:
 
             if mode == "host":
                 self.copy_room_code(silent=True)
-                team_num = 0
-            else:
-                team_num = 1
 
             # Stop any old SyncBridge and start Room-Code SyncBridge
             if os.name == "nt":
@@ -1093,18 +1104,19 @@ class SLiMECORELauncherApp:
             bridge_exe = os.path.join(GAME_ROOT, "SLiMECORE_SyncBridge.exe")
             if os.path.exists(bridge_exe):
                 player_name = os.environ.get("USERNAME", "Player")
-                clean_hero = str(hero_name).strip().split()[0] if str(hero_name).strip() else "Basil"
                 role_arg = "host" if mode == "host" else "join"
                 subprocess.Popen(
-                    [bridge_exe, "--mode", "code", "--role", role_arg, "--room", room_code, "--name", player_name, "--team", str(team_num), "--hero", clean_hero, "--dir", sync_dir],
+                    [bridge_exe, "--mode", "code", "--role", role_arg, "--room", room_code, "--name", player_name, "--dir", sync_dir],
                     cwd=GAME_ROOT,
                     creationflags=0x00000010 if os.name == "nt" else 0
                 )
                 time.sleep(0.5)
             env["SLIMECORE_SYNC_DIR"] = sync_dir
 
-            m = self.selected_map.get()
-            args.append(m)
+            # Host/Join: boot to Main Menu only; map travel + teams/rules are
+            # authored in-game by the Custom Lobby flow (pending_match_travel.txt /
+            # outgoing_travel.txt + in-game Custom Lobby PLAY), not launch args.
+            args.append("/Game/Maps/SET_MainMenu/MainMenu")
         else:
             if os.name == "nt":
                 subprocess.run(["taskkill", "/f", "/im", "SLiMECORE_SyncBridge.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1141,7 +1153,8 @@ class SLiMECORELauncherApp:
         steam_appid_file = os.path.join(BINARIES_DIR, "steam_appid.txt")
         if not os.path.exists(steam_appid_file):
             args.append("-nosteam")
-        if 'MainMenu' not in str(args[1]):
+        # Only solo pins team/hero at launch; host/join team + hero are in-game authored.
+        if mode not in ("host", "join") and 'MainMenu' not in str(args[1]):
             args.append(f'-ExecCmds=CHEAT_SetTeam {team_num}; ResetIgnoreMoveInput; ResetIgnoreLookInput')
 
         print(f"[Launcher] Launching: {' '.join(args)}")

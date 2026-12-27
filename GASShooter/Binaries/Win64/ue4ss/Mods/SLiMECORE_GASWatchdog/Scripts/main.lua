@@ -5,7 +5,7 @@
 -- Zero manual hotkeys required; fully pcall-wrapped with inTick guard and retry rate-limiting.
 
 local LOG_PREFIX = "[GASWatchdog] "
-local DIAG_LOG_PATH = "F:\\Slime core core files\\SLIMECORE Playtest\\GASShooter\\Binaries\\Win64\\ue4ss\\Mods\\SLiMECORE_GASWatchdog\\GASWatchdog_Diag.log"
+local DIAG_LOG_PATH = "ue4ss\\Mods\\SLiMECORE_GASWatchdog\\GASWatchdog_Diag.log"
 
 local function NowStr()
     return os.date("!%Y-%m-%dT%H:%M:%SZ")
@@ -132,7 +132,15 @@ local function GetLocalPC()
         if pc and pc:IsValid() then
             local fn = SafeFullName(pc)
             if fn ~= "" and not string.find(fn, "Default__", 1, true) then
-                return pc, fn
+                local isLocal = true
+                pcall(function()
+                    if pc.IsLocalController then
+                        isLocal = (pc:IsLocalController() == true)
+                    end
+                end)
+                if isLocal then
+                    return pc, fn
+                end
             end
         end
     end
@@ -1121,6 +1129,7 @@ local function RunWatchdogTick()
                 LogAbilityTagsAndHasTagProbeOnce(asc)
                 LogASCInputProbes(asc, pawn, pc, "Baseline")
             elseif curAscAddr ~= nil and curAscAddr ~= cachedLocalASCAddr then
+                activeTracker = {}
                 blockedInputBypass = false
                 cachedLocalPC = pc
                 cachedLocalASC = asc
@@ -1136,6 +1145,7 @@ local function RunWatchdogTick()
             elseif curPawnFn ~= "" and curPawnFn ~= lastAttachedPawnFn then
                 cachedLocalPC = pc
                 cachedLocalASC = asc
+                cachedLocalASCAddr = curAscAddr
                 lastAttachedPawnFn = curPawnFn
                 wasRDown = false
                 prevLMB = false

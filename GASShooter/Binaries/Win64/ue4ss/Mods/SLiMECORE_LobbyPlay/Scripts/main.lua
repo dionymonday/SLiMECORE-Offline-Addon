@@ -75,9 +75,20 @@ local function RunExecOnLocalPC(cmd)
             if not pcs then return end
             local localPC = nil
             for _, pc in ipairs(pcs) do
-                if pc and pc:IsValid() and not string.find(pc:GetFullName(), "Default__") then
-                    localPC = pc
-                    break
+                if pc and pc:IsValid() then
+                    local okFn, fn = pcall(function() return pc:GetFullName() end)
+                    if okFn and fn and not string.find(fn, "Default__") then
+                        local isLocal = true
+                        pcall(function()
+                            if pc.IsLocalController then
+                                isLocal = (pc:IsLocalController() == true)
+                            end
+                        end)
+                        if isLocal then
+                            localPC = pc
+                            break
+                        end
+                    end
                 end
             end
             if not localPC then return end
@@ -112,6 +123,30 @@ local function GetConfiguredTeam()
         end
     end
     return nil
+end
+
+local function IsOnlineJoiner()
+    local cfgPaths = {}
+    if #ENV_SYNC_DIR > 0 then
+        cfgPaths[#cfgPaths + 1] = ENV_SYNC_DIR .. "\\sync_config.txt"
+    end
+    for _, p in ipairs({
+        "..\\..\\..\\Saved\\OnlineSync\\sync_config.txt",
+        "..\\..\\Saved\\OnlineSync\\sync_config.txt",
+        "GASShooter\\Saved\\OnlineSync\\sync_config.txt",
+    }) do cfgPaths[#cfgPaths + 1] = p end
+    for _, path in ipairs(cfgPaths) do
+        local f = io.open(path, "r")
+        if f then
+            local content = f:read("*a")
+            f:close()
+            if content and content:match("ENABLED=1") and content:match("ROLE=JOIN") then
+                return true
+            end
+            return false
+        end
+    end
+    return false
 end
 
 local lastTraveledMap = ""
@@ -194,21 +229,23 @@ pcall(function()
                 if not inMainMenu then return end
                 local arenaMap = "/Game/Maps/Assault/Meta_Assault_AI"
                 Log("F6 Escape Hatch pressed in Main Menu -> launching PvP Arena " .. arenaMap)
-                local outPaths = {}
-                if #ENV_SYNC_DIR > 0 then
-                    outPaths[#outPaths + 1] = ENV_SYNC_DIR .. "\\outgoing_travel.txt"
-                end
-                for _, p in ipairs({
-                    "..\\..\\..\\Saved\\OnlineSync\\outgoing_travel.txt",
-                    "..\\..\\Saved\\OnlineSync\\outgoing_travel.txt",
-                    "GASShooter\\Saved\\OnlineSync\\outgoing_travel.txt",
-                }) do outPaths[#outPaths + 1] = p end
-                for _, op in ipairs(outPaths) do
-                    local f = io.open(op, "w")
-                    if f then
-                        f:write(arenaMap)
-                        f:close()
-                        break
+                if not IsOnlineJoiner() then
+                    local outPaths = {}
+                    if #ENV_SYNC_DIR > 0 then
+                        outPaths[#outPaths + 1] = ENV_SYNC_DIR .. "\\outgoing_travel.txt"
+                    end
+                    for _, p in ipairs({
+                        "..\\..\\..\\Saved\\OnlineSync\\outgoing_travel.txt",
+                        "..\\..\\Saved\\OnlineSync\\outgoing_travel.txt",
+                        "GASShooter\\Saved\\OnlineSync\\outgoing_travel.txt",
+                    }) do outPaths[#outPaths + 1] = p end
+                    for _, op in ipairs(outPaths) do
+                        local f = io.open(op, "w")
+                        if f then
+                            f:write(arenaMap)
+                            f:close()
+                            break
+                        end
                     end
                 end
                 TravelToMap(arenaMap)

@@ -119,35 +119,53 @@ def _ws_encode_frame(payload_bytes, opcode=0x1):
     return bytes(header) + payload_bytes
 
 
-def _ws_read_frame(sock):
-    hdr = sock.recv(2)
-    if len(hdr) < 2:
-        return None, None
-    b1, b2 = hdr[0], hdr[1]
-    opcode = b1 & 0x0F
-    masked = (b2 & 0x80) != 0
-    length = b2 & 0x7F
-    if length == 126:
-        ext = sock.recv(2)
-        if len(ext) < 2:
-            return None, None
-        length = struct.unpack("!H", ext)[0]
-    elif length == 127:
-        ext = sock.recv(8)
-        if len(ext) < 8:
-            return None, None
-        length = struct.unpack("!Q", ext)[0]
-    mask_key = sock.recv(4) if masked else b""
-    data = bytearray()
-    while len(data) < length:
-        chunk = sock.recv(length - len(data))
+MAX_WS_FRAME_BYTES = 1_048_576
+
+
+def _ws_recv_exact(sock, n: int):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
         if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _ws_read_frame(sock):
+    try:
+        hdr = _ws_recv_exact(sock, 2)
+        if not hdr:
             return None, None
-        data.extend(chunk)
-    if masked and len(mask_key) == 4:
-        for i in range(len(data)):
-            data[i] ^= mask_key[i % 4]
-    return opcode, bytes(data)
+        b1, b2 = hdr[0], hdr[1]
+        opcode = b1 & 0x0F
+        masked = (b2 & 0x80) != 0
+        length = b2 & 0x7F
+        if length == 126:
+            ext = _ws_recv_exact(sock, 2)
+            if not ext:
+                return None, None
+            length = struct.unpack("!H", ext)[0]
+        elif length == 127:
+            ext = _ws_recv_exact(sock, 8)
+            if not ext:
+                return None, None
+            length = struct.unpack("!Q", ext)[0]
+        if length < 0 or length > MAX_WS_FRAME_BYTES:
+            return None, None
+        mask_key = _ws_recv_exact(sock, 4) if masked else b""
+        if masked and not mask_key:
+            return None, None
+        raw = _ws_recv_exact(sock, length) if length > 0 else b""
+        if raw is None:
+            return None, None
+        data = bytearray(raw)
+        if masked and len(mask_key) == 4:
+            for i in range(len(data)):
+                data[i] ^= mask_key[i % 4]
+        return opcode, bytes(data)
+    except (struct.error, OSError, ValueError):
+        return None, None
 
 _HERO_ENTITLEMENTS = [
     {"id": "ent_basil", "itemNamespace": "genpop", "itemId": "hero_basil", "itemType": "HERO", "sku": "hero_basil", "name": "Basil", "status": "ACTIVE"},
@@ -315,16 +333,58 @@ def _get_effective_local_display_name():
     return _get_player_display_name()
 
 
+def _sanitize_p2p_name(raw: str, fallback: str = "Player") -> str:
+    if not raw:
+        return fallback
+    cleaned = re.sub(r"[^A-Za-z0-9 _.\-]", "", str(raw)).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)[:20].strip()
+    return cleaned if cleaned else fallback
+
+
+def _is_bridge_pid_alive(sync_dir: str) -> bool:
+    pid_path = os.path.join(sync_dir, "bridge_pid.txt")
+    if not os.path.exists(pid_path):
+        return True
+    try:
+        raw = open(pid_path, "r", encoding="utf-8", errors="ignore").read().strip()
+        if not raw.isdigit() or int(raw) <= 0:
+            return True
+        pid = int(raw)
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            h = k32.OpenProcess(0x1000, False, pid)
+            if not h:
+                return False
+            code = wintypes.DWORD(0)
+            ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+            k32.CloseHandle(h)
+            return bool(ok and code.value == 259)
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+    except Exception:
+        return True
+
+
 def _get_online_sync_peers_and_names():
-    """Return (local_display, local_tag, disambiguated_peers_list)."""
+    """Return (local_display, local_tag, disambiguated_peers_list, st)."""
     st = _get_online_sync_status()
-    base_local = st["player_name"] if (st["enabled"] and st["player_name"]) else _get_player_display_name()
+    raw_local = st["player_name"] if (st["enabled"] and st["player_name"]) else _get_player_display_name()
+    base_local = _sanitize_p2p_name(raw_local, "CoreHunter")
     local_tag = (st["client_id"] or "0001")[:4].upper()
     peers = []
     if st["enabled"]:
-        roster_path = os.path.join(_get_online_sync_directory(), "lobby_roster.txt")
+        sync_dir = _get_online_sync_directory()
+        roster_path = os.path.join(sync_dir, "lobby_roster.txt")
         try:
-            if os.path.exists(roster_path) and (time.time() - os.path.getmtime(roster_path)) <= 12.0:
+            if (
+                os.path.exists(roster_path)
+                and (time.time() - os.path.getmtime(roster_path)) <= 12.0
+                and _is_bridge_pid_alive(sync_dir)
+            ):
                 with open(roster_path, 'r', encoding='utf-8', errors='replace') as rf:
                     for line in rf:
                         line = line.strip()
@@ -337,14 +397,14 @@ def _get_online_sync_peers_and_names():
                             except ValueError:
                                 pt = -1
                             uid = parts[0]
-                            raw_name = parts[1].strip() or "Player"
+                            raw_name = _sanitize_p2p_name(parts[1], "Player")
                             peer_tag = uid[22:26].upper()
                             peers.append({
                                 "userId": uid,
                                 "rawName": raw_name,
                                 "tag": peer_tag,
                                 "team": pt,
-                                "hero": parts[3].strip() or "Basil",
+                                "hero": _sanitize_p2p_name(parts[3], "Basil"),
                                 "isHost": (len(parts) >= 5 and parts[4].strip() == "1"),
                             })
         except Exception:
@@ -1031,6 +1091,13 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                             _broadcast_lobby_session_update()
                         self._send_json(_build_dynamic_lobby_session_obj())
                     else:
+                        _, _, gs_peers, gs_st = _get_online_sync_peers_and_names()
+                        gs_leader_id = "00000000000000000000000000000001"
+                        if gs_st["enabled"] and not gs_st["is_host"]:
+                            for gp in gs_peers:
+                                if gp["isHost"]:
+                                    gs_leader_id = gp["userId"]
+                                    break
                         if method == 'POST' and clean_sess_path.endswith('/gamesession'):
                             map_path = "/Game/Maps/Assault/Meta_Assault_AI"
                             if "shooting" in body_lower:
@@ -1043,12 +1110,15 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                                 trigger_file = os.path.join(save_dir, "pending_match_travel.txt")
                                 with open(trigger_file, 'w', encoding='utf-8') as tf:
                                     tf.write(map_path)
-                                # Also notify SyncBridge so friends in the same Room Code travel together
-                                sync_dir = os.path.join(os.path.dirname(save_dir), "OnlineSync")
-                                os.makedirs(sync_dir, exist_ok=True)
-                                with open(os.path.join(sync_dir, "outgoing_travel.txt"), 'w', encoding='utf-8') as otf:
-                                    otf.write(map_path)
-                                print(f"[LobbyPlay] Triggered local + room match travel -> {map_path}", flush=True)
+                                # Only Host (or offline solo) broadcasts room-wide travel trigger
+                                if (not gs_st["enabled"]) or gs_st["is_host"]:
+                                    sync_dir = os.path.join(os.path.dirname(save_dir), "OnlineSync")
+                                    os.makedirs(sync_dir, exist_ok=True)
+                                    with open(os.path.join(sync_dir, "outgoing_travel.txt"), 'w', encoding='utf-8') as otf:
+                                        otf.write(map_path)
+                                    print(f"[LobbyPlay] Triggered local + room match travel -> {map_path}", flush=True)
+                                else:
+                                    print(f"[LobbyPlay] Triggered local joiner travel -> {map_path}", flush=True)
                             except Exception as e:
                                 print(f"[LobbyPlay] Failed to write travel trigger: {e}", flush=True)
                         # Keep DS status PREPARING so Unreal does not attempt ClientTravel to non-existent 127.0.0.1:7777
@@ -1059,6 +1129,9 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                             "StatusV2": "PREPARING"
                         }
                         sess_version = 1 if method == 'POST' else 2
+                        gs_members = [{"id": "00000000000000000000000000000001", "status": "JOINED", "statusV2": "JOINED"}]
+                        for gp in gs_peers:
+                            gs_members.append({"id": gp["userId"], "status": "JOINED", "statusV2": "JOINED"})
                         self._send_json({
                             "id": "00000000000000000000000000000002",
                             "namespace": "genpop",
@@ -1068,8 +1141,8 @@ class AccelByteMockHandler(http.server.BaseHTTPRequestHandler):
                             "statusV2": "ACTIVE",
                             "server": ds_server,
                             "DSInformation": ds_info,
-                            "leaderID": "00000000000000000000000000000001",
-                            "members": [{"id": "00000000000000000000000000000001", "status": "JOINED", "statusV2": "JOINED"}],
+                            "leaderID": gs_leader_id,
+                            "members": gs_members,
                             "configuration": {
                                 "name": "DefaultGameSession",
                                 "type": "DS",

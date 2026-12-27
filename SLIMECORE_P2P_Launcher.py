@@ -274,6 +274,16 @@ def get_installed_build_tag() -> str:
 
 MOCK_PORT = 8088
 DIRECT_UDP_PORT = 7779
+P2P_PROTOCOL_VERSION = "2"
+
+
+def mask_ip_address(ip: str) -> str:
+    if not ip or ip == "127.0.0.1":
+        return ip or "127.0.0.1"
+    parts = ip.split(".")
+    if len(parts) == 4:
+        return f"{parts[0]}.***.***.***"
+    return "***.***.***.***"
 
 
 def sanitize_display_name(raw: str, fallback: str = "CoreHunter") -> str:
@@ -331,12 +341,13 @@ def load_profile() -> dict:
         "character": default_hero,
         "display_name": sanitize_display_name(default_name, "CoreHunter"),
         "mode": "online",
-        "peer_id": uuid.uuid4().hex[:10],
+        "peer_id": uuid.uuid4().hex[:12],
         "role": "host",
         "host_target": "AUTO",
         "room_code": "SLIMECITY",
         "windowed": True,
         "resolution": "1920x1080",
+        "show_ip": False,
     }
     if os.path.exists(PROFILE_PATH):
         try:
@@ -358,8 +369,12 @@ def load_profile() -> dict:
                     if loaded.get("display_name"):
                         prof["display_name"] = sanitize_display_name(loaded["display_name"], prof["display_name"])
                     raw_pid = re.sub(r"[^0-9a-fA-F]", "", str(loaded.get("peer_id", ""))).lower()
-                    if len(raw_pid) >= 10:
+                    if len(raw_pid) >= 12:
+                        prof["peer_id"] = raw_pid[:12]
+                    elif len(raw_pid) >= 10:
                         prof["peer_id"] = raw_pid[:10]
+                    if isinstance(loaded.get("show_ip"), bool):
+                        prof["show_ip"] = loaded["show_ip"]
                     if str(loaded.get("role", "")).lower() in ("host", "join"):
                         prof["role"] = str(loaded["role"]).lower()
                     if loaded.get("host_target"):
@@ -436,19 +451,25 @@ def is_pid_alive(pid: int) -> bool:
 
 def choose_session_peer_id(saved_peer_id: str) -> str:
     """
-    Reuses the player's saved 10-hex peerId normally, or mints an ephemeral
-    10-hex peerId if another local game instance is already active on this PC
-    (allowing 2-instance single-PC testing with zero collision).
+    Reuses the player's saved 10..12-hex peerId normally, or mints a collision-safe
+    12-hex peerId if another local game or bridge instance is already active on this PC
+    (allowing multi-instance single-PC testing with zero pipe/MQTT client_id collision).
     """
-    game_pid_file = os.path.join(SYNC_DIR, "game_pid.txt")
-    if os.path.exists(game_pid_file):
-        try:
-            existing_pid = int(open(game_pid_file, "r", encoding="utf-8").read().strip() or "0")
-            if is_pid_alive(existing_pid):
-                return uuid.uuid4().hex[:10]
-        except Exception:
-            pass
-    return saved_peer_id
+    clean_saved = re.sub(r"[^0-9a-fA-F]", "", str(saved_peer_id or "")).lower()
+    if len(clean_saved) < 10:
+        clean_saved = uuid.uuid4().hex[:12]
+    else:
+        clean_saved = clean_saved[:12]
+    for pid_name in ("game_pid.txt", "bridge_pid.txt"):
+        pid_file = os.path.join(SYNC_DIR, pid_name)
+        if os.path.exists(pid_file):
+            try:
+                existing_pid = int(open(pid_file, "r", encoding="utf-8").read().strip() or "0")
+                if is_pid_alive(existing_pid):
+                    return uuid.uuid4().hex[:12]
+            except Exception:
+                pass
+    return clean_saved
 
 
 def ensure_offline_config():
@@ -608,6 +629,7 @@ def execute_p2p_launch(prof: dict, dry_run: bool = False) -> tuple[bool, str]:
     if mode == "offline" or not os.path.exists(os.path.join(BINARIES_DIR, "steam_appid.txt")):
         game_args.append("-nosteam")
 
+    build_tag = get_installed_build_tag()
     bridge_args = [
         sys.executable,
         BRIDGE_PY,
@@ -619,13 +641,16 @@ def execute_p2p_launch(prof: dict, dry_run: bool = False) -> tuple[bool, str]:
         "--team", "-1",
         "--hero", hero_key,
         "--dir", SYNC_DIR,
+        "--proto-ver", P2P_PROTOCOL_VERSION,
+        "--build-tag", build_tag,
     ] if mode == "online" else []
 
     utc_now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     session_note = {
         "launched_utc": utc_now,
         "machine_id": prof.get("machine_id", socket.gethostname().strip().upper()),
-        "build_tag": get_installed_build_tag(),
+        "build_tag": build_tag,
+        "protocol_version": P2P_PROTOCOL_VERSION,
         "mode": mode.upper(),
         "character_key": hero_key,
         "character_label": hero_label,
@@ -790,13 +815,16 @@ class SLiMECOREP2PLauncherUI:
         ).pack(anchor="w")
         peer_tag = self.profile["peer_id"][:4].upper()
         build_tag = get_installed_build_tag()
-        tk.Label(
+        self.show_ip_var = tk.BooleanVar(value=bool(self.profile.get("show_ip", False)))
+        shown_ep = f"{self.local_ip}:{DIRECT_UDP_PORT}" if self.show_ip_var.get() else f"{mask_ip_address(self.local_ip)}:{DIRECT_UDP_PORT}"
+        self.hdr_status_lbl = tk.Label(
             hdr,
-            text=f"Endpoint: {self.local_ip}:{DIRECT_UDP_PORT}   |   Peer ID: #{peer_tag}   |   Roster: {len(self.roster)} Heroes   |   Build: {build_tag}",
+            text=f"Endpoint: {shown_ep}   |   Peer ID: #{peer_tag}   |   Roster: {len(self.roster)} Heroes   |   Build: {build_tag} (v{P2P_PROTOCOL_VERSION})",
             font=("Segoe UI", 9),
             fg="#CCD6F6",
             bg="#111822",
-        ).pack(anchor="w", pady=(5, 0))
+        )
+        self.hdr_status_lbl.pack(anchor="w", pady=(5, 0))
 
         body = tk.Frame(self.root, bg=self.bg, padx=22, pady=12)
         body.pack(fill="both", expand=True)
@@ -932,10 +960,15 @@ class SLiMECOREP2PLauncherUI:
         )
         self.btn_auto.pack(side="left", padx=(0, 5))
         self.btn_copy_ip = tk.Button(
-            row_t, text="Copy My Host IP", command=self._copy_host_endpoint,
+            row_t, text="Copy Host IP", command=self._copy_host_endpoint,
             font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.cyan, relief="flat", padx=7, pady=2,
         )
-        self.btn_copy_ip.pack(side="left")
+        self.btn_copy_ip.pack(side="left", padx=(0, 5))
+        self.btn_toggle_ip = tk.Button(
+            row_t, text="Show IP" if not self.show_ip_var.get() else "Hide IP", command=self._toggle_ip_privacy,
+            font=("Segoe UI", 8, "bold"), bg="#1F2937", fg=self.muted, relief="flat", padx=6, pady=2,
+        )
+        self.btn_toggle_ip.pack(side="left")
 
         self.target_hint = tk.Label(
             p2p_box,
@@ -996,6 +1029,14 @@ class SLiMECOREP2PLauncherUI:
         for w in (self.rb_host, self.rb_join, self.room_entry, self.btn_slimecity, self.btn_rand, self.btn_copy_room, self.btn_copy_ip):
             w.config(state=online_state)
 
+        shown_ip = self.local_ip if self.show_ip_var.get() else mask_ip_address(self.local_ip)
+        peer_tag = self.profile["peer_id"][:4].upper()
+        build_tag = get_installed_build_tag()
+        self.hdr_status_lbl.config(
+            text=f"Endpoint: {shown_ip}:{DIRECT_UDP_PORT}   |   Peer ID: #{peer_tag}   |   Roster: {len(self.roster)} Heroes   |   Build: {build_tag} (v{P2P_PROTOCOL_VERSION})"
+        )
+        self.btn_toggle_ip.config(text="Hide IP" if self.show_ip_var.get() else "Show IP")
+
         if not is_online:
             self.target_entry.config(state="disabled")
             self.btn_auto.config(state="disabled")
@@ -1011,7 +1052,7 @@ class SLiMECOREP2PLauncherUI:
                 self.target_entry.config(state="disabled")
                 self.btn_auto.config(state="disabled")
                 self.target_hint.config(
-                    text=f"Hosting on UDP 0.0.0.0:{DIRECT_UDP_PORT} + LAN (:7778) + MQTT (:1883) • Friends use AUTO or {self.local_ip}:{DIRECT_UDP_PORT}"
+                    text=f"Hosting on UDP 0.0.0.0:{DIRECT_UDP_PORT} + LAN (:7778) + MQTT (:1883) • Friends use AUTO or {shown_ip}:{DIRECT_UDP_PORT}"
                 )
             else:
                 self.target_entry.config(state="normal")
@@ -1019,6 +1060,11 @@ class SLiMECOREP2PLauncherUI:
                 self.target_hint.config(
                     text="JOIN Target: keep 'AUTO' for Room-Code discovery (LAN + MQTT), or enter HostIP:7779 / Host #Tag"
                 )
+
+    def _toggle_ip_privacy(self):
+        self.show_ip_var.set(not self.show_ip_var.get())
+        self.profile["show_ip"] = bool(self.show_ip_var.get())
+        self._refresh_mode_and_role_state()
 
     def _generate_code(self):
         words_a = ["SLIME", "NEON", "CORE", "GOO", "TURBO", "HYPER"]

@@ -91,7 +91,14 @@ local parkedBotPawns = {}    -- pawnFullName -> true
 local pendingOutEvents = {}  -- array of "DMG,evId,targetCid,amount"
 local pendingInEvents = {}   -- array of "DMG,evId,targetCid,amount"
 local handledInEventIds = {} -- evId -> true
+local handledInEventCount = 0
 local evSeqCounter = 1
+local pipeMetaToken = "-1,Basil,"
+local lastLocalPawnFn = ""
+local localLastHP = nil
+local pendingSelfDmgCredit = 0
+local recentNativeDmg = 0
+local recentNativeDmgClock = 0
 
 local tickCounter = 0
 local inGameTick = false
@@ -443,6 +450,7 @@ end
 
 local function ParseRemotePeersList(listLine)
     local activeIds = {}
+    local nowClock = os.clock()
     if listLine and #Trim(listLine) > 0 then
         for entry in string.gmatch(listLine, "([^;]+)") do
             local fields = {}
@@ -452,24 +460,63 @@ local function ParseRemotePeersList(listLine)
             if #fields >= 14 then
                 local cid = fields[1]
                 activeIds[cid] = true
-                if not remotePlayers[cid] then
+                local nx = tonumber(fields[6]) or 0
+                local ny = tonumber(fields[7]) or 0
+                local nz = tonumber(fields[8]) or 0
+                local nyaw = tonumber(fields[9]) or 0
+                local npitch = tonumber(fields[10]) or 0
+                local nvx = tonumber(fields[11]) or 0
+                local nvy = tonumber(fields[12]) or 0
+                local nvz = tonumber(fields[13]) or 0
+                local nflags = tonumber(fields[14]) or 0
+                local nseq = tonumber(fields[15]) or 0
+                local nageMs = tonumber(fields[16]) or 35
+                local snapDt = math.max(0.020, math.min(0.140, nageMs / 1000.0))
+
+                local existing = remotePlayers[cid]
+                if not existing then
                     Log("Remote player joined arena sync: " .. tostring(fields[3] or cid) .. " (Hero=" .. tostring(fields[5]) .. ", Team=" .. tostring(fields[4]) .. ")")
+                    remotePlayers[cid] = {
+                        slot = tonumber(fields[2]) or 0,
+                        name = fields[3] or "Player",
+                        team = tonumber(fields[4]) or 0,
+                        hero = fields[5] or "Basil",
+                        prevX = nx, prevY = ny, prevZ = nz, prevYaw = nyaw,
+                        renderX = nx, renderY = ny, renderZ = nz, renderYaw = nyaw,
+                        x = nx, y = ny, z = nz,
+                        yaw = nyaw, pitch = npitch,
+                        vx = nvx, vy = nvy, vz = nvz,
+                        flags = nflags,
+                        seq = nseq,
+                        snapClock = nowClock,
+                        snapDt = snapDt
+                    }
+                else
+                    local isNewSnap = (nseq == 0 and (nx ~= existing.x or ny ~= existing.y or nz ~= existing.z or nyaw ~= existing.yaw))
+                        or (nseq > 0 and nseq ~= existing.seq)
+                    existing.slot = tonumber(fields[2]) or existing.slot
+                    existing.name = fields[3] or existing.name
+                    existing.team = tonumber(fields[4]) or existing.team
+                    existing.hero = fields[5] or existing.hero
+                    existing.flags = nflags
+                    existing.pitch = npitch
+                    if isNewSnap then
+                        existing.prevX = existing.renderX or existing.x
+                        existing.prevY = existing.renderY or existing.y
+                        existing.prevZ = existing.renderZ or existing.z
+                        existing.prevYaw = existing.renderYaw or existing.yaw
+                        existing.x = nx
+                        existing.y = ny
+                        existing.z = nz
+                        existing.yaw = nyaw
+                        existing.vx = nvx
+                        existing.vy = nvy
+                        existing.vz = nvz
+                        existing.seq = nseq
+                        existing.snapClock = nowClock
+                        existing.snapDt = snapDt
+                    end
                 end
-                remotePlayers[cid] = {
-                    slot = tonumber(fields[2]) or 0,
-                    name = fields[3] or "Player",
-                    team = tonumber(fields[4]) or 0,
-                    hero = fields[5] or "Basil",
-                    x = tonumber(fields[6]) or 0,
-                    y = tonumber(fields[7]) or 0,
-                    z = tonumber(fields[8]) or 0,
-                    yaw = tonumber(fields[9]) or 0,
-                    pitch = tonumber(fields[10]) or 0,
-                    vx = tonumber(fields[11]) or 0,
-                    vy = tonumber(fields[12]) or 0,
-                    vz = tonumber(fields[13]) or 0,
-                    flags = tonumber(fields[14]) or 0
-                }
             end
         end
     end
@@ -477,10 +524,17 @@ local function ParseRemotePeersList(listLine)
     for cid, rp in pairs(remotePlayers) do
         if not activeIds[cid] then
             Log("Remote player disconnected: " .. tostring(rp.name or cid))
+            local oldPawn = pawnAssignments[cid]
+            if oldPawn and oldPawn:IsValid() then
+                pcall(function() oldPawn:SetActorHiddenInGame(true) end)
+                pcall(function() oldPawn:SetActorEnableCollision(false) end)
+            end
             remotePlayers[cid] = nil
             pawnAssignments[cid] = nil
             proxyLastHP[cid] = nil
             proxyPrevFlags[cid] = nil
+            proxyReplayOkTime[cid] = nil
+            proxyBrainTick[cid] = nil
         end
     end
 end
@@ -492,9 +546,9 @@ local function ExchangeStateWithBridge(localPayload)
         pendingOutEvents = {}
     end
 
-    -- 1. Primary: Zero-Disk In-Memory Named Pipe
+    -- 1. Primary: Zero-Disk In-Memory Named Pipe (includes live TEAM,HERO,MAP metadata)
     if EnsurePipes() then
-        local lineToWrite = localPayload .. "|" .. outEvStr .. "\n"
+        local lineToWrite = localPayload .. "|" .. outEvStr .. "|" .. pipeMetaToken .. "\n"
         local okIO, reply = pcall(function()
             txPipe:write(lineToWrite)
             txPipe:flush()
@@ -648,9 +702,21 @@ local function ProcessInboundCombatEvents(pc, localPawn)
         local evId = parts[2] or ""
         if #parts >= 4 and not handledInEventIds[evId] then
             handledInEventIds[evId] = true
+            handledInEventCount = handledInEventCount + 1
+            if handledInEventCount > 512 then
+                handledInEventIds = { [evId] = true }
+                handledInEventCount = 1
+            end
             local sender = SenderFromEvId(evId)
 
-            if evType == "ABL" then
+            if evType == "HOST" then
+                local becomeHost = (parts[4] == "1")
+                if becomeHost ~= isHost then
+                    isHost = becomeHost
+                    Log("Host authority updated by P2P Bridge -> isHost=" .. tostring(isHost))
+                end
+
+            elseif evType == "ABL" then
                 local tok = parts[4]
                 if remotePlayers[sender] and tok and #tok > 0 then
                     ReplayAbilityOnProxy(sender, tok)
@@ -658,17 +724,23 @@ local function ProcessInboundCombatEvents(pc, localPawn)
 
             elseif evType == "DMG" and localPawn and localPawn:IsValid() and ksl and ksl:IsValid() then
                 local amount = tonumber(parts[4]) or 0
-                -- Victim-side authority: if this shooter's actions replay on our machine, their
-                -- replayed shots already damage us natively, so skip the duplicate DMG event.
+                -- Victim-side / Hybrid deduplication: if a replayed proxy shot already damaged us
+                -- natively within the last 450ms, deduct that native HP drop so hits never double-apply.
                 local lastOk = proxyReplayOkTime[sender]
                 if damageMode == "VICTIM" and lastOk and (os.clock() - lastOk) < 3.0 then
                     amount = 0
+                elseif recentNativeDmg > 0 and (os.clock() - recentNativeDmgClock) <= 0.45 then
+                    local absorbed = math.min(amount, recentNativeDmg)
+                    amount = amount - absorbed
+                    recentNativeDmg = math.max(0, recentNativeDmg - absorbed)
                 end
                 if amount >= 1 then
                     if amount > 2000 then amount = 2000 end
-                    Log(string.format("PvP Hit Received! Taking %d damage (ev=%s)", amount, evId))
+                    local intAmt = math.floor(amount)
+                    pendingSelfDmgCredit = pendingSelfDmgCredit + intAmt
+                    Log(string.format("PvP Hit Received! Taking %d damage (ev=%s)", intAmt, evId))
                     pcall(function()
-                        ksl:ExecuteConsoleCommand(pc, "CHEAT_SelfDamage " .. tostring(math.floor(amount)), pc)
+                        ksl:ExecuteConsoleCommand(pc, "CHEAT_SelfDamage " .. tostring(intAmt), pc)
                     end)
                 end
             end
@@ -776,15 +848,18 @@ local function UpdateLocalMetaFile(localPawn, pc, inArena)
     end
     local effTeam = (liveDetectedTeam ~= nil) and liveDetectedTeam or myTeam
     local effHero = (liveDetectedHero ~= nil and #liveDetectedHero > 0) and liveDetectedHero or myHero
+    pipeMetaToken = string.format("%d,%s,%s", effTeam, tostring(effHero or "Basil"), tostring(lastWrittenMap or ""))
     local metaSnap = string.format("TEAM=%d\nHERO=%s\n", effTeam, tostring(effHero or "Basil"))
     if metaSnap ~= lastWrittenMeta then
         lastWrittenMeta = metaSnap
-        local mf = io.open(syncDir .. "\\local_meta.txt", "w")
-        if mf then
-            mf:write(metaSnap)
-            mf:close()
-        end
-        Log(string.format("Updated live local_meta.txt -> TEAM=%d HERO=%s", effTeam, tostring(effHero)))
+        pcall(function()
+            local mf = io.open(syncDir .. "\\local_meta.txt", "w")
+            if mf then
+                mf:write(metaSnap)
+                mf:close()
+            end
+        end)
+        Log(string.format("Updated live meta -> TEAM=%d HERO=%s (pipe=%s)", effTeam, tostring(effHero), tostring(txPipe ~= nil)))
     end
 end
 
@@ -965,16 +1040,24 @@ local function UpdateCurrentMapFile(pc)
         proxyBrainTick = {}
         localPrevActive = {}
         localAbilitySeeded = false
+        handledInEventIds = {}
+        handledInEventCount = 0
+        localLastHP = nil
+        pendingSelfDmgCredit = 0
+        recentNativeDmg = 0
         arenaLoadClock = os.clock()
         roundGoSent = false
         roundGoApplied = false
         roundGoPending = false
+        pipeMetaToken = string.format("%d,%s,%s", myTeam, tostring(myHero or "Basil"), tostring(curMap))
         Log("Active map changed -> " .. curMap)
-        local f = io.open(syncDir .. "\\current_map.txt", "w")
-        if f then
-            f:write(curMap .. "\n")
-            f:close()
-        end
+        pcall(function()
+            local f = io.open(syncDir .. "\\current_map.txt", "w")
+            if f then
+                f:write(curMap .. "\n")
+                f:close()
+            end
+        end)
     end
     return curMap
 end
@@ -1011,6 +1094,27 @@ local function TryTriggerProxyFireVFX(cid, pawn)
             end
         end
     end)
+end
+
+local function SyncProxySlimeFormVisual(pawn, wantSlime)
+    local asc = GetPawnASC(pawn, nil)
+    if not asc or not asc:IsValid() then return end
+    local isSlimeNow = false
+    local okT = pcall(function()
+        isSlimeNow = asc:HasMatchingGameplayTag({ TagName = FName("State.SlimeForm") }) == true
+    end)
+    if not okT or isSlimeNow == wantSlime then return end
+    ForEachAbilitySpec(asc, function(spec)
+        local tok = AbilityToken(spec)
+        if tok and string.find(string.lower(tok), "toggleslimeform", 1, true) then
+            pcall(function() asc:TryActivateAbility(spec.Handle, true) end)
+        end
+    end)
+end
+
+local function ShortestAngleLerp(a, b, t)
+    local diff = ((b - a + 540.0) % 360.0) - 180.0
+    return a + diff * t
 end
 
 local function ApplyRemotePlayers(localPawn, pc, curMap)
@@ -1077,25 +1181,33 @@ local function ApplyRemotePlayers(localPawn, pc, curMap)
                 SetPawnActiveVisibility(pawn, true)
                 if rp.x ~= 0 or rp.y ~= 0 or rp.z ~= 0 then
                     pcall(function()
-                        -- Dead-reckon 25ms ahead using velocity + smooth 30Hz lerp
-                        local dt = 0.025
-                        local targetLoc = {
-                            X = rp.x + (rp.vx or 0) * dt,
-                            Y = rp.y + (rp.vy or 0) * dt,
-                            Z = rp.z + (rp.vz or 0) * dt
-                        }
-                        local targetRot = { Pitch = 0.0, Yaw = rp.yaw or 0.0, Roll = 0.0 }
-                        local curLoc = pawn:K2_GetActorLocation()
-                        local dx = targetLoc.X - (curLoc.X or 0)
-                        local dy = targetLoc.Y - (curLoc.Y or 0)
-                        local dz = targetLoc.Z - (curLoc.Z or 0)
-                        local distSq = dx * dx + dy * dy + dz * dz
-                        if distSq > 4.0 and distSq < 360000.0 then
-                            local alpha = 0.58
-                            targetLoc.X = curLoc.X + dx * alpha
-                            targetLoc.Y = curLoc.Y + dy * alpha
-                            targetLoc.Z = curLoc.Z + dz * alpha
+                        -- Time-indexed 2-snapshot jitter buffer + gentle velocity dead-reckoning (reconciles 30fps vs 120fps peers)
+                        local nowC = os.clock()
+                        local dtSnap = rp.snapDt or 0.035
+                        local elapsed = math.max(0.0, nowC - (rp.snapClock or nowC))
+                        local t = elapsed / dtSnap
+                        local px = rp.prevX or rp.x
+                        local py = rp.prevY or rp.y
+                        local pz = rp.prevZ or rp.z
+                        local interpX, interpY, interpZ
+                        if (px - rp.x) * (px - rp.x) + (py - rp.y) * (py - rp.y) + (pz - rp.z) * (pz - rp.z) > 360000.0 then
+                            -- Large teleport/respawn (>6m): snap immediately without lerp trail
+                            interpX, interpY, interpZ = rp.x, rp.y, rp.z
+                        elseif t <= 1.0 then
+                            interpX = px + (rp.x - px) * t
+                            interpY = py + (rp.y - py) * t
+                            interpZ = pz + (rp.z - pz) * t
+                        else
+                            local extraDt = math.min(0.045, elapsed - dtSnap)
+                            interpX = rp.x + (rp.vx or 0) * extraDt
+                            interpY = rp.y + (rp.vy or 0) * extraDt
+                            interpZ = rp.z + (rp.vz or 0) * extraDt
                         end
+                        local interpYaw = ShortestAngleLerp(rp.prevYaw or rp.yaw or 0.0, rp.yaw or 0.0, math.min(1.0, t))
+                        rp.renderX, rp.renderY, rp.renderZ, rp.renderYaw = interpX, interpY, interpZ, interpYaw
+
+                        local targetLoc = { X = interpX, Y = interpY, Z = interpZ }
+                        local targetRot = { Pitch = 0.0, Yaw = interpYaw, Roll = 0.0 }
                         local okSet = pcall(function()
                             pawn:K2_SetActorLocationAndRotation(targetLoc, targetRot, false, {}, true)
                         end)
@@ -1114,6 +1226,13 @@ local function ApplyRemotePlayers(localPawn, pc, curMap)
 
                 -- Aim proxy where the remote player is aiming (needed for replayed shots)
                 DriveProxyController(cid, pawn, rp)
+
+                -- Sync Slime Form morph state when remote flag transitions
+                local curSlime = HasFlag(rp.flags, FLAG_SLIME)
+                local prevSlime = HasFlag(proxyPrevFlags[cid], FLAG_SLIME)
+                if curSlime ~= prevSlime or (tickCounter % 30 == 0) then
+                    SyncProxySlimeFormVisual(pawn, curSlime)
+                end
 
                 -- Fallback fire trigger: while remote holds fire, re-trigger ~6x/sec
                 local curFire = HasFlag(rp.flags, FLAG_FIRE)
@@ -1193,6 +1312,36 @@ LoopAsync(33, function()
             local curMap = UpdateCurrentMapFile(pc)
             local inArena = (curMap ~= "" and not string.find(curMap, "MainMenu"))
             local localPawn = inArena and GetLocalPawn(pc) or nil
+            if localPawn and localPawn:IsValid() then
+                local okFn, pfn = pcall(function() return localPawn:GetFullName() end)
+                if okFn and pfn and pfn ~= lastLocalPawnFn then
+                    lastLocalPawnFn = pfn
+                    localPrevActive = {}
+                    localAbilitySeeded = false
+                    localLastHP = GetPawnHP(localPawn, pc)
+                    pendingSelfDmgCredit = 0
+                    recentNativeDmg = 0
+                else
+                    local curLocalHP = GetPawnHP(localPawn, pc)
+                    if curLocalHP ~= nil then
+                        if localLastHP ~= nil and (localLastHP - curLocalHP) >= 1.0 then
+                            local rawDrop = localLastHP - curLocalHP
+                            local credited = math.min(rawDrop, pendingSelfDmgCredit)
+                            pendingSelfDmgCredit = math.max(0, pendingSelfDmgCredit - credited)
+                            local nativeDrop = rawDrop - credited
+                            if nativeDrop >= 1.0 then
+                                recentNativeDmg = math.min(2000, recentNativeDmg + nativeDrop)
+                                recentNativeDmgClock = os.clock()
+                            end
+                        end
+                        localLastHP = curLocalHP
+                    end
+                end
+            else
+                lastLocalPawnFn = ""
+                localLastHP = nil
+                pendingSelfDmgCredit = 0
+            end
             if tickCounter % 15 == 0 then
                 UpdateLocalMetaFile(localPawn, pc, inArena)
             end
