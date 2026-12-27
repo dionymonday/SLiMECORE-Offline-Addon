@@ -1,32 +1,32 @@
 {
     "schema_version":  1,
-    "commit_sha":  "9eb8d030e6568e78199c8c3cfcef2b12ebe15d94",
-    "build_utc":  "2026-12-27T18:31:49Z",
-    "generated_utc":  "2026-12-27T18:31:49Z",
+    "commit_sha":  "b3ecb9eaef039f4a59eadd1274a0bd71dac0a35c",
+    "build_utc":  "2026-12-27T23:51:41Z",
+    "generated_utc":  "2026-12-27T23:51:41Z",
     "files":  {
                   "SLiMECORE_P2P.bat":  {
                                             "sha256":  "c9071bb7b22dbbb242ee3310b19156661db4a5d8235a1265391768b2b245ce11",
                                             "size":  4914
                                         },
                   "PLAY_THE_GAME.bat":  {
-                                            "sha256":  "9530ea75df24071b4c9f26fc2f4468e0512a189bb6aadbef61af3e5690cb0020",
-                                            "size":  584
+                                            "sha256":  "c7e01144b0eee8c7a4f126852f412c5393b211a5223b2ed1334ed2aa6a682108",
+                                            "size":  561
                                         },
                   "SLIMECORE_P2P_Launcher.py":  {
                                                     "sha256":  "36e88c28dbd006a7d79af5c415c3f8ac4b702fd4ee48ab3249749c56e8bf3e3b",
                                                     "size":  56127
                                                 },
                   "SLiMECORE_P2P_Bridge.py":  {
-                                                  "sha256":  "1a8e67e5e9b6a08aa1388d4fb92589d1a2e748c54c39d6ad0c7bdd40c9c2cdab",
-                                                  "size":  68167
+                                                  "sha256":  "92e0956caafce4eb96b2753e368e50c6362dc071e123b7da052e57e7acfa9551",
+                                                  "size":  69642
                                               },
                   "mock_accelbyte.py":  {
                                             "sha256":  "5418e7c2e02d33c345589fe96809ad0d00390875834b7cafd59fd99098ca7ed5",
                                             "size":  61810
                                         },
                   "Set_Hero.ps1":  {
-                                       "sha256":  "277ba62509292fea63118c2f3bce50c1ef8ce0d9e32f3b14bdfbb6999fa77421",
-                                       "size":  18417
+                                       "sha256":  "957d7a2fabd8752d4d1ed4b7ad99f2bd1153d8e3c96b463f948f49ef6664fdcb",
+                                       "size":  18073
                                    },
                   "SteamPatch\\SLiMECORE_P2P_Native.ps1":  {
                                                                "sha256":  "2b9c75befb90c539f9e8ef0ddfeb22f7e3e9d876c851d67dc95c4bfd9967cee7",
