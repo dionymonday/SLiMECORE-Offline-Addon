@@ -463,6 +463,7 @@ def start_win32_pipe_server(client_id: str, state_box: dict, state_lock: threadi
                     if not ok or bytes_read.value == 0:
                         break
                     pending.extend(read_buf.raw[: bytes_read.value])
+                    wok = True
                     while b"\n" in pending:
                         raw_line, _, rest = pending.partition(b"\n")
                         pending = bytearray(rest)
@@ -629,6 +630,7 @@ def main():
             f"ROOM={norm_room}\n"
             f"PLAYER_NAME={safe_name}\n"
             f"TEAM={my_team}\n"
+            f"AUTH_TEAM={my_team if my_team in (0, 1, 2) else 0}\n"
             f"HERO={safe_hero}\n"
             f"HOST_TARGET={target_desc}\n"
             f"SERVER=P2P:{norm_room}\n"
@@ -740,6 +742,28 @@ def main():
                     out.append(f"ROLE={'HOST' if host_now else 'JOIN'}\n")
                 else:
                     out.append(ln)
+            with open(config_path, "w", encoding="utf-8") as cf_w:
+                cf_w.writelines(out)
+        except Exception:
+            pass
+
+    def rewrite_auth_team_in_sync_config(auth_team_now: int):
+        if auth_team_now not in (0, 1, 2):
+            return
+        try:
+            if not os.path.exists(config_path):
+                return
+            lines = open(config_path, "r", encoding="utf-8", errors="ignore").readlines()
+            out = []
+            found_key = False
+            for ln in lines:
+                if ln.startswith("AUTH_TEAM="):
+                    out.append(f"AUTH_TEAM={auth_team_now}\n")
+                    found_key = True
+                else:
+                    out.append(ln)
+            if not found_key:
+                out.append(f"AUTH_TEAM={auth_team_now}\n")
             with open(config_path, "w", encoding="utf-8") as cf_w:
                 cf_w.writelines(out)
         except Exception:
@@ -1278,6 +1302,7 @@ def main():
     last_follow_time = 0.0
     last_roster_snapshot = None
     last_auth_roster_tok = ""
+    last_published_eff_team = None
     boot_monotonic = time.monotonic()
     tick = 0
 
@@ -1326,7 +1351,7 @@ def main():
                 if len(m_parts) >= 1:
                     try:
                         t_val = int(m_parts[0].strip())
-                        if t_val in (-1, 0, 1, 2):
+                        if t_val in (0, 1, 2):
                             my_team = t_val
                     except ValueError:
                         pass
@@ -1352,7 +1377,7 @@ def main():
                                 v = v.strip()
                                 if k == "TEAM":
                                     t = int(v)
-                                    if t in (-1, 0, 1, 2):
+                                    if t in (0, 1, 2):
                                         my_team = t
                                 elif k == "HERO" and v:
                                     safe_hero = sanitize_token(v.split()[0], max_len=20, fallback=safe_hero)
@@ -1560,6 +1585,17 @@ def main():
                 rewrite_role_in_sync_config(role_changed_to)
                 with ipc_lock:
                     enqueue_in_event(f"HOST,mig_{seq_now},*,{'1' if role_changed_to else '0'}")
+
+            resolved_local_team = (
+                my_team
+                if my_team in (0, 1, 2)
+                else (my_auth_team if my_auth_team in (0, 1, 2) else (1 if (my_slot % 2 == 0) else 0))
+            )
+            if resolved_local_team != last_published_eff_team:
+                last_published_eff_team = resolved_local_team
+                rewrite_auth_team_in_sync_config(resolved_local_team)
+                with ipc_lock:
+                    enqueue_in_event(f"TEAM,auth_{seq_now},*,{resolved_local_team}")
 
             if roster_broadcast_wire:
                 send_fast_udp(roster_broadcast_wire, allow_bcast=False)

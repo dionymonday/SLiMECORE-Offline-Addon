@@ -19,6 +19,9 @@ local FLAG_ABIL1     = 16
 local FLAG_ABIL2     = 32
 local FLAG_ULT       = 64
 local FLAG_INARENA   = 128
+local FLAG_FALLING   = 256
+
+local RENDER_INTERP_DELAY = 0.045 -- 45ms jitter buffer for frame-accurate 60-120Hz proxy interpolation
 
 local function HasFlag(flags, bit)
     return (math.floor((flags or 0) / bit) % 2) == 1
@@ -74,6 +77,9 @@ local lastPipeAttemptTick = -999
 
 local mySlot = 0
 local myTeam = -1
+local myAuthTeam = -1
+local appliedArenaTeam = nil
+local appliedArenaTeamClock = 0
 local liveDetectedTeam = nil
 local liveDetectedHero = nil
 local lastWrittenMeta = ""
@@ -82,10 +88,21 @@ local myRoom = "AUTO"
 local myName = "Player"
 local myHero = "Basil"
 
-local remotePlayers = {}     -- clientId -> { slot, name, team, hero, x, y, z, yaw, pitch, vx, vy, vz, flags }
+local function GetEffectiveLocalTeam()
+    if isSpectator then return 2 end
+    if myTeam == 0 or myTeam == 1 or myTeam == 2 then return myTeam end
+    if liveDetectedTeam == 0 or liveDetectedTeam == 1 then return liveDetectedTeam end
+    if myAuthTeam == 0 or myAuthTeam == 1 or myAuthTeam == 2 then return myAuthTeam end
+    if mySlot > 0 then return (mySlot % 2 == 0) and 1 or 0 end
+    return 0
+end
+
+local remotePlayers = {}     -- clientId -> { slot, name, team, hero, x, y, z, yaw, pitch, vx, vy, vz, flags, snaps }
 local pawnAssignments = {}   -- clientId -> UObject (Pawn)
 local proxyLastHP = {}       -- clientId -> number (Health + Shield)
 local proxyPrevFlags = {}    -- clientId -> integer
+local proxyAirborne = {}     -- clientId -> boolean
+local pawnVisCache = {}      -- pawnFullName -> boolean
 local aiDisabledPawns = {}   -- pawnFullName -> true
 local parkedBotPawns = {}    -- pawnFullName -> true
 local pendingOutEvents = {}  -- array of "DMG,evId,targetCid,amount"
@@ -102,6 +119,9 @@ local recentNativeDmgClock = 0
 
 local tickCounter = 0
 local inGameTick = false
+local bootClock = os.clock()
+local lastNetSyncClock = 0
+local lastIdleConfigClock = 0
 local cachedPC = nil
 local lastPCScanTick = -999
 local startupDelayTicks = 180 -- ~6s at 30Hz before touching UObjects during initial boot
@@ -152,11 +172,15 @@ local function CheckConfig()
                 newPipeId = v
             elseif k == "TEAM" then
                 local cfgTeam = tonumber(v) or -1
-                isSpectator = (cfgTeam == 2)
                 if cfgTeam == -1 and liveDetectedTeam ~= nil and liveDetectedTeam >= 0 then
                     myTeam = liveDetectedTeam
                 else
                     myTeam = cfgTeam
+                end
+            elseif k == "AUTH_TEAM" then
+                local at = tonumber(v) or -1
+                if at == 0 or at == 1 or at == 2 then
+                    myAuthTeam = at
                 end
             elseif k == "ROOM" then
                 myRoom = v
@@ -176,6 +200,7 @@ local function CheckConfig()
         end
     end
     f:close()
+    isSpectator = (myTeam == 2) or (myTeam == -1 and myAuthTeam == 2)
     if newPipeId ~= pipeId then
         ClosePipes()
         pipeId = newPipeId
@@ -198,7 +223,7 @@ local function EnsurePipes()
     ClosePipes()
     local okTx, t = pcall(function() return io.open("\\\\.\\pipe\\slimecore_tx_" .. pipeId, "wb") end)
     if not okTx or not t then return false end
-    pcall(function() t:setvbuf("no") end)
+    pcall(function() t:setvbuf("full", 4096) end)
     local okRx, r = pcall(function() return io.open("\\\\.\\pipe\\slimecore_rx_" .. pipeId, "rb") end)
     if not okRx or not r then
         pcall(function() t:close() end)
@@ -417,6 +442,26 @@ local function DetectLocalActionFlags(pc, pawn)
         slime = IsKeyDown(pc, "LeftShift") or IsKeyDown(pc, "LeftControl")
     end
     if slime then flags = flags + FLAG_SLIME end
+
+    local falling = false
+    pcall(function()
+        local mc = pawn.CharacterMovement
+        if mc and mc:IsValid() then
+            if mc.IsFalling then
+                falling = (mc:IsFalling() == true)
+            elseif mc.MovementMode ~= nil then
+                falling = (tonumber(mc.MovementMode) == 3)
+            end
+        end
+    end)
+    if not falling then
+        pcall(function()
+            local v = pawn:GetVelocity()
+            if v and math.abs(v.Z or 0) > 85.0 then falling = true end
+        end)
+    end
+    if falling then flags = flags + FLAG_FALLING end
+
     return flags
 end
 
@@ -483,13 +528,19 @@ local function ParseRemotePeersList(listLine)
                         hero = fields[5] or "Basil",
                         prevX = nx, prevY = ny, prevZ = nz, prevYaw = nyaw,
                         renderX = nx, renderY = ny, renderZ = nz, renderYaw = nyaw,
+                        renderVx = nvx, renderVy = nvy, renderVz = nvz,
                         x = nx, y = ny, z = nz,
                         yaw = nyaw, pitch = npitch,
                         vx = nvx, vy = nvy, vz = nvz,
                         flags = nflags,
                         seq = nseq,
                         snapClock = nowClock,
-                        snapDt = snapDt
+                        lastRecvClock = nowClock,
+                        snapDt = snapDt,
+                        snaps = {
+                            { t = nowClock - RENDER_INTERP_DELAY, x = nx, y = ny, z = nz, yaw = nyaw, vx = nvx, vy = nvy, vz = nvz },
+                            { t = nowClock, x = nx, y = ny, z = nz, yaw = nyaw, vx = nvx, vy = nvy, vz = nvz },
+                        }
                     }
                 else
                     local isNewSnap = (nseq == 0 and (nx ~= existing.x or ny ~= existing.y or nz ~= existing.z or nyaw ~= existing.yaw))
@@ -501,6 +552,60 @@ local function ParseRemotePeersList(listLine)
                     existing.flags = nflags
                     existing.pitch = npitch
                     if isNewSnap then
+                        local recvDt = math.max(0.014, math.min(0.250, nowClock - (existing.lastRecvClock or (nowClock - snapDt))))
+                        local dx = nx - (existing.x or nx)
+                        local dy = ny - (existing.y or ny)
+                        local dz = nz - (existing.z or nz)
+                        local distSq = dx * dx + dy * dy + dz * dz
+
+                        -- Synthesize velocity from displacement when root-motion abilities/dashes report GetVelocity() == 0
+                        if distSq < 360000.0 then
+                            if (nvx * nvx + nvy * nvy) < 25.0 and (dx * dx + dy * dy) > 16.0 then
+                                nvx = math.max(-1600.0, math.min(1600.0, dx / recvDt))
+                                nvy = math.max(-1600.0, math.min(1600.0, dy / recvDt))
+                            end
+                            if math.abs(nvz) < 5.0 and math.abs(dz) > 10.0 then
+                                nvz = math.max(-1600.0, math.min(1600.0, dz / recvDt))
+                            end
+                        end
+
+                        local snaps = existing.snaps or {}
+                        if distSq > 360000.0 or #snaps == 0 then
+                            -- Large teleport/respawn (>6m): snap cleanly without lerp trail
+                            snaps = {
+                                { t = nowClock - RENDER_INTERP_DELAY, x = nx, y = ny, z = nz, yaw = nyaw, vx = nvx, vy = nvy, vz = nvz },
+                                { t = nowClock, x = nx, y = ny, z = nz, yaw = nyaw, vx = nvx, vy = nvy, vz = nvz },
+                            }
+                            existing.renderX, existing.renderY, existing.renderZ, existing.renderYaw = nx, ny, nz, nyaw
+                        else
+                            local lastSnap = snaps[#snaps]
+                            local renderCursor = nowClock - RENDER_INTERP_DELAY
+                            if lastSnap and renderCursor > lastSnap.t and existing.renderX ~= nil then
+                                -- Re-anchor from current rendered pose after a jitter stall so arrival never snaps backward
+                                snaps[#snaps + 1] = {
+                                    t = renderCursor,
+                                    x = existing.renderX,
+                                    y = existing.renderY,
+                                    z = existing.renderZ,
+                                    yaw = existing.renderYaw or existing.yaw,
+                                    vx = existing.renderVx or nvx,
+                                    vy = existing.renderVy or nvy,
+                                    vz = existing.renderVz or nvz,
+                                }
+                            end
+                            local effT = nowClock
+                            if snaps[#snaps] and effT <= snaps[#snaps].t then
+                                effT = snaps[#snaps].t + 0.005
+                            end
+                            snaps[#snaps + 1] = {
+                                t = effT, x = nx, y = ny, z = nz, yaw = nyaw, vx = nvx, vy = nvy, vz = nvz
+                            }
+                            while #snaps > 6 do
+                                table.remove(snaps, 1)
+                            end
+                        end
+
+                        existing.snaps = snaps
                         existing.prevX = existing.renderX or existing.x
                         existing.prevY = existing.renderY or existing.y
                         existing.prevZ = existing.renderZ or existing.z
@@ -514,6 +619,7 @@ local function ParseRemotePeersList(listLine)
                         existing.vz = nvz
                         existing.seq = nseq
                         existing.snapClock = nowClock
+                        existing.lastRecvClock = nowClock
                         existing.snapDt = snapDt
                     end
                 end
@@ -533,6 +639,7 @@ local function ParseRemotePeersList(listLine)
             pawnAssignments[cid] = nil
             proxyLastHP[cid] = nil
             proxyPrevFlags[cid] = nil
+            proxyAirborne[cid] = nil
             proxyReplayOkTime[cid] = nil
             proxyBrainTick[cid] = nil
         end
@@ -616,7 +723,35 @@ local function ReplayAbilityOnProxy(cid, tok)
             if okA and res then activated = true end
         end
     end)
-    if activated then proxyReplayOkTime[cid] = os.clock() end
+    if activated then
+        proxyReplayOkTime[cid] = os.clock()
+        -- Auto-confirm proxy target-data abilities (e.g. Anise cone / ground target skills) so they don't hang in WaitTargetData
+        ExecuteWithDelay(45, function()
+            ExecuteInGameThread(function()
+                pcall(function()
+                    local pNow = pawnAssignments[cid]
+                    if not pNow or not pNow:IsValid() then return end
+                    local ascNow = GetPawnASC(pNow, nil)
+                    if not ascNow or not ascNow:IsValid() then return end
+                    local hasWaitingTarget = false
+                    pcall(function()
+                        local spawned = ascNow.SpawnedTargetActors
+                        if spawned and spawned.ForEach then
+                            spawned:ForEach(function(_, elem)
+                                local ta = elem and elem.get and elem:get() or elem
+                                if ta and ta:IsValid() and ta.OwningAbility and ta.OwningAbility:IsValid() then
+                                    hasWaitingTarget = true
+                                end
+                            end)
+                        end
+                    end)
+                    if hasWaitingTarget then
+                        pcall(function() ascNow:TargetConfirm() end)
+                    end
+                end)
+            end)
+        end)
+    end
     return activated
 end
 
@@ -716,6 +851,14 @@ local function ProcessInboundCombatEvents(pc, localPawn)
                     Log("Host authority updated by P2P Bridge -> isHost=" .. tostring(isHost))
                 end
 
+            elseif evType == "TEAM" then
+                local newAuth = tonumber(parts[4]) or -1
+                if (newAuth == 0 or newAuth == 1 or newAuth == 2) and newAuth ~= myAuthTeam then
+                    myAuthTeam = newAuth
+                    isSpectator = (myTeam == 2) or (myTeam == -1 and myAuthTeam == 2)
+                    Log("Authoritative P2P team updated -> authTeam=" .. tostring(myAuthTeam))
+                end
+
             elseif evType == "ABL" then
                 local tok = parts[4]
                 if remotePlayers[sender] and tok and #tok > 0 then
@@ -748,25 +891,78 @@ local function ProcessInboundCombatEvents(pc, localPawn)
     end
 end
 
-local function GetPawnTeam(pawn)
-    local t = -1
-    if not pawn or not pawn:IsValid() then return t end
+local function ExtractTeamKeyAndNumber(val)
+    if val == nil then return nil, -1 end
+    local tp = type(val)
+    if tp == "number" then
+        if val >= 0 then
+            local norm = val
+            if val == 1 or val == 2 then
+                -- Keep raw key distinct while also supporting 0/1 normalization if needed
+                return "num:" .. tostring(val), val
+            end
+            return "num:" .. tostring(val), norm
+        end
+        return nil, -1
+    end
+    local key = nil
+    local num = -1
+    pcall(function()
+        if val.IsValid and val:IsValid() then
+            pcall(function()
+                if val.TeamIndex ~= nil then num = tonumber(val.TeamIndex) or -1 end
+                if num < 0 and val.TeamId ~= nil then num = tonumber(val.TeamId) or -1 end
+            end)
+            local okF, fn = pcall(function() return val:GetFullName() end)
+            if okF and fn and #fn > 0 then
+                key = "obj:" .. fn
+            end
+        elseif val.TeamId ~= nil then
+            num = tonumber(val.TeamId) or -1
+        end
+    end)
+    if not key and num >= 0 then
+        key = "num:" .. tostring(num)
+    end
+    return key, num
+end
+
+local function GetRawPawnTeamKey(pawn)
+    if not pawn or not pawn:IsValid() then return nil, -1 end
+    local key, num = nil, -1
+    local function tryVal(v)
+        if key then return end
+        local k, n = ExtractTeamKeyAndNumber(v)
+        if k then key, num = k, n end
+    end
+    pcall(function() if pawn.GetTeam then tryVal(pawn:GetTeam()) end end)
     pcall(function()
         local ps = pawn.PlayerState
         if ps and ps:IsValid() then
-            if ps.TeamId ~= nil then t = tonumber(ps.TeamId) or -1 end
-            if t == -1 and ps.GetTeamId then t = tonumber(ps:GetTeamId()) or -1 end
+            if ps.GetTeam then pcall(function() tryVal(ps:GetTeam()) end) end
+            if not key and ps.TeamId ~= nil then tryVal(ps.TeamId) end
+            if not key and ps.TeamIndex ~= nil then tryVal(ps.TeamIndex) end
+            if not key and ps.GetTeamId then pcall(function() tryVal(ps:GetTeamId()) end) end
         end
     end)
-    if t == -1 then
-        pcall(function()
-            local ctrl = pawn.Controller
-            if ctrl and ctrl:IsValid() and ctrl.TeamComponent and ctrl.TeamComponent:IsValid() then
-                t = tonumber(ctrl.TeamComponent.TeamId) or -1
+    pcall(function()
+        local ctrl = pawn.Controller
+        if ctrl and ctrl:IsValid() then
+            if ctrl.GetTeam then pcall(function() tryVal(ctrl:GetTeam()) end) end
+            if not key and ctrl.TeamComponent and ctrl.TeamComponent:IsValid() then
+                tryVal(ctrl.TeamComponent.TeamId)
             end
-        end)
+        end
+    end)
+    return key, num
+end
+
+local function GetPawnTeam(pawn)
+    local _, num = GetRawPawnTeamKey(pawn)
+    if num == 0 or num == 1 then
+        return num
     end
-    return t
+    return -1
 end
 
 local function ForcePawnTeam(pawn, targetTeam)
@@ -780,6 +976,28 @@ local function ForcePawnTeam(pawn, targetTeam)
     pcall(function()
         if pawn.TeamComponent and pawn.TeamComponent:IsValid() and pawn.TeamComponent.TeamId ~= nil then
             pawn.TeamComponent.TeamId = targetTeam
+        end
+    end)
+    pcall(function()
+        if pawn.SetTeamHueBasedOnAffiliation then
+            pawn:SetTeamHueBasedOnAffiliation()
+        end
+    end)
+end
+
+local function EnsureLocalArenaTeamApplied(pc, localPawn)
+    if isSpectator or not pc or not pc:IsValid() or not localPawn or not localPawn:IsValid() then return end
+    local effTeam = GetEffectiveLocalTeam()
+    if effTeam ~= 0 and effTeam ~= 1 then return end
+    if appliedArenaTeam == effTeam then return end
+    if (os.clock() - appliedArenaTeamClock) < 2.0 then return end
+    appliedArenaTeam = effTeam
+    appliedArenaTeamClock = os.clock()
+    pcall(function()
+        local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        if ksl and ksl:IsValid() then
+            Log(string.format("Applying authoritative PvP team -> CHEAT_SetTeam %d (slot=%d)", effTeam, mySlot))
+            ksl:ExecuteConsoleCommand(pc, "CHEAT_SetTeam " .. tostring(effTeam), pc)
         end
     end)
 end
@@ -846,9 +1064,10 @@ local function UpdateLocalMetaFile(localPawn, pc, inArena)
         liveDetectedHero = detHero
         myHero = detHero
     end
-    local effTeam = (liveDetectedTeam ~= nil) and liveDetectedTeam or myTeam
+    local effTeam = GetEffectiveLocalTeam()
     local effHero = (liveDetectedHero ~= nil and #liveDetectedHero > 0) and liveDetectedHero or myHero
-    pipeMetaToken = string.format("%d,%s,%s", effTeam, tostring(effHero or "Basil"), tostring(lastWrittenMap or ""))
+    local metaTeamReport = (liveDetectedTeam ~= nil) and liveDetectedTeam or myTeam
+    pipeMetaToken = string.format("%d,%s,%s", metaTeamReport, tostring(effHero or "Basil"), tostring(lastWrittenMap or ""))
     local metaSnap = string.format("TEAM=%d\nHERO=%s\n", effTeam, tostring(effHero or "Basil"))
     if metaSnap ~= lastWrittenMeta then
         lastWrittenMeta = metaSnap
@@ -929,14 +1148,40 @@ end
 
 local function SetPawnActiveVisibility(pawn, visible)
     if not pawn or not pawn:IsValid() then return end
-    pcall(function() pawn:SetActorHiddenInGame(not visible) end)
-    pcall(function() pawn:SetActorEnableCollision(visible) end)
+    local fn = nil
+    pcall(function() fn = pawn:GetFullName() end)
+    local changed = (fn == nil) or (pawnVisCache[fn] ~= visible)
+    if fn then pawnVisCache[fn] = visible end
+
+    if changed then
+        pcall(function() pawn:SetActorHiddenInGame(not visible) end)
+        pcall(function() pawn:SetActorEnableCollision(visible) end)
+        pcall(function() pawn:SetActorTickEnabled(visible) end)
+        pcall(function()
+            local ctrl = pawn.Controller
+            if ctrl and ctrl:IsValid() then
+                local isLoc = false
+                pcall(function() if ctrl.IsLocalController then isLoc = (ctrl:IsLocalController() == true) end end)
+                if not isLoc then
+                    pcall(function()
+                        local brain = ctrl.BrainComponent
+                        if brain and brain:IsValid() then
+                            brain:StopLogic("SLiMECORE_OnlineSync_PvP")
+                        end
+                    end)
+                    pcall(function() ctrl:SetActorTickEnabled(visible) end)
+                end
+            end
+        end)
+    end
+
     pcall(function()
         local mc = pawn.CharacterMovement
         if mc and mc:IsValid() then
-            mc.GravityScale = visible and 0.0 or 0.0
+            mc.GravityScale = 0.0
             if not visible then
                 mc.Velocity = { X = 0.0, Y = 0.0, Z = 0.0 }
+                pcall(function() mc.Acceleration = { X = 0.0, Y = 0.0, Z = 0.0 } end)
             end
         end
     end)
@@ -944,8 +1189,12 @@ end
 
 local function GatherSpareHeroPawns(localPawn)
     local localFn = ""
+    local localTeamKey = nil
+    local localLoc = nil
     if not isSpectator and localPawn and localPawn:IsValid() then
         pcall(function() localFn = localPawn:GetFullName() end)
+        localTeamKey = GetRawPawnTeamKey(localPawn)
+        pcall(function() localLoc = localPawn:K2_GetActorLocation() end)
     end
 
     local usedFns = {}
@@ -968,7 +1217,28 @@ local function GatherSpareHeroPawns(localPawn)
             if ok and fn and not string.find(fn, "Default__") and fn ~= localFn and not usedFns[fn] then
                 local hp = GetPawnHP(p, nil)
                 if hp == nil or hp > 0.5 then
-                    spares[#spares + 1] = { pawn = p, fn = fn, team = GetPawnTeam(p) }
+                    local rawKey, teamNum = GetRawPawnTeamKey(p)
+                    local isEnemyToLocal = nil
+                    if localTeamKey and rawKey then
+                        isEnemyToLocal = (rawKey ~= localTeamKey)
+                    elseif localLoc then
+                        pcall(function()
+                            local bloc = p:K2_GetActorLocation()
+                            if bloc then
+                                local dx = (bloc.X or 0) - (localLoc.X or 0)
+                                local dy = (bloc.Y or 0) - (localLoc.Y or 0)
+                                -- Opposite spawn base is >45m away horizontally
+                                isEnemyToLocal = ((dx * dx + dy * dy) > 20250000.0)
+                            end
+                        end)
+                    end
+                    spares[#spares + 1] = {
+                        pawn = p,
+                        fn = fn,
+                        team = teamNum,
+                        rawTeamKey = rawKey,
+                        isEnemyToLocal = isEnemyToLocal,
+                    }
                 end
             end
         end
@@ -978,15 +1248,24 @@ end
 
 local function PickBestProxyPawn(spares, rp)
     local heroTok = HeroToClassToken(rp.hero)
+    local effMyTeam = GetEffectiveLocalTeam()
+    local wantEnemy = (not isSpectator) and (rp.team ~= effMyTeam)
     local bestIdx = nil
     local bestScore = -999
     for i, entry in ipairs(spares) do
         local score = 0
         local lowFn = string.lower(entry.fn)
-        if entry.team == rp.team then
-            score = score + 15
-        elseif myTeam >= 0 and rp.team ~= myTeam and entry.team ~= myTeam and entry.team >= 0 then
-            score = score + 12
+        -- Strongly prioritize correct friendly vs enemy affiliation so enemy health bars are Red and shootable
+        if not isSpectator and entry.isEnemyToLocal ~= nil then
+            if entry.isEnemyToLocal == wantEnemy then
+                score = score + 40
+            else
+                score = score - 40
+            end
+        elseif entry.team == rp.team and entry.team >= 0 then
+            score = score + 20
+        elseif effMyTeam >= 0 and rp.team ~= effMyTeam and entry.team ~= effMyTeam and entry.team >= 0 then
+            score = score + 18
         end
         if string.find(lowFn, heroTok, 1, true) then
             score = score + 25
@@ -1034,10 +1313,13 @@ local function UpdateCurrentMapFile(pc)
         pawnAssignments = {}
         proxyLastHP = {}
         proxyPrevFlags = {}
+        proxyAirborne = {}
+        pawnVisCache = {}
         aiDisabledPawns = {}
         parkedBotPawns = {}
         proxyReplayOkTime = {}
         proxyBrainTick = {}
+        appliedArenaTeam = nil
         localPrevActive = {}
         localAbilitySeeded = false
         handledInEventIds = {}
@@ -1117,41 +1399,163 @@ local function ShortestAngleLerp(a, b, t)
     return a + diff * t
 end
 
-local function ApplyRemotePlayers(localPawn, pc, curMap)
-    local spares = nil
-    local missingProxy = false
+local function InterpolateRemoteProxiesVisual()
+    local nowC = os.clock()
+    local renderTime = nowC - RENDER_INTERP_DELAY
 
     for cid, rp in pairs(remotePlayers) do
         local remoteDead = ((math.floor((rp.flags or 0) / FLAG_DEAD) % 2) == 1)
         local pawn = pawnAssignments[cid]
+        if pawn and pawn:IsValid() and not remoteDead and (rp.x ~= 0 or rp.y ~= 0 or rp.z ~= 0) then
+            pcall(function()
+                local snaps = rp.snaps
+                local interpX, interpY, interpZ = rp.x, rp.y, rp.z
+                local interpYaw = rp.yaw or 0.0
+                local interpVx, interpVy, interpVz = rp.vx or 0.0, rp.vy or 0.0, rp.vz or 0.0
 
-        -- Validate existing proxy is still alive & valid
+                if snaps and #snaps >= 2 then
+                    local firstS = snaps[1]
+                    local lastS = snaps[#snaps]
+                    if renderTime <= firstS.t then
+                        interpX, interpY, interpZ = firstS.x, firstS.y, firstS.z
+                        interpYaw = firstS.yaw
+                        interpVx, interpVy, interpVz = firstS.vx, firstS.vy, firstS.vz
+                    elseif renderTime >= lastS.t then
+                        local extraDt = math.min(0.065, renderTime - lastS.t)
+                        -- Gently damp coasting velocity so jitter pauses never overshoot sharply
+                        local damp = math.max(0.25, 1.0 - (extraDt * 8.0))
+                        interpVx = (lastS.vx or 0.0) * damp
+                        interpVy = (lastS.vy or 0.0) * damp
+                        interpVz = (lastS.vz or 0.0) * damp
+                        interpX = lastS.x + interpVx * extraDt
+                        interpY = lastS.y + interpVy * extraDt
+                        interpZ = lastS.z + interpVz * extraDt
+                        interpYaw = lastS.yaw
+                    else
+                        for i = 1, (#snaps - 1) do
+                            local s0 = snaps[i]
+                            local s1 = snaps[i + 1]
+                            if renderTime >= s0.t and renderTime <= s1.t then
+                                local span = math.max(0.004, s1.t - s0.t)
+                                local alpha = math.max(0.0, math.min(1.0, (renderTime - s0.t) / span))
+                                interpX = s0.x + (s1.x - s0.x) * alpha
+                                interpY = s0.y + (s1.y - s0.y) * alpha
+                                interpZ = s0.z + (s1.z - s0.z) * alpha
+                                interpYaw = ShortestAngleLerp(s0.yaw or 0.0, s1.yaw or 0.0, alpha)
+                                interpVx = (s0.vx or 0.0) + ((s1.vx or 0.0) - (s0.vx or 0.0)) * alpha
+                                interpVy = (s0.vy or 0.0) + ((s1.vy or 0.0) - (s0.vy or 0.0)) * alpha
+                                interpVz = (s0.vz or 0.0) + ((s1.vz or 0.0) - (s0.vz or 0.0)) * alpha
+                                break
+                            end
+                        end
+                    end
+                end
+
+                rp.renderX, rp.renderY, rp.renderZ, rp.renderYaw = interpX, interpY, interpZ, interpYaw
+                rp.renderVx, rp.renderVy, rp.renderVz = interpVx, interpVy, interpVz
+
+                local targetLoc = { X = interpX, Y = interpY, Z = interpZ }
+                local targetRot = { Pitch = 0.0, Yaw = interpYaw, Roll = 0.0 }
+                local okSet = pcall(function()
+                    pawn:K2_SetActorLocationAndRotation(targetLoc, targetRot, false, {}, true)
+                end)
+                if not okSet then
+                    pcall(function() pawn:K2_TeleportTo(targetLoc, targetRot) end)
+                end
+
+                -- Drive UE5 CharacterMovementComponent + AnimBlueprint every render frame:
+                --   * Velocity -> GroundSpeed / LocalVelocityDirectionAngle blendspace
+                --   * Acceleration + AddMovementInput -> bShouldMove Walk/Run/Strafe state machine
+                --   * SetMovementMode(MOVE_Falling vs MOVE_Walking) -> Jump / Air / Land animations
+                local moveComp = pawn.CharacterMovement
+                if moveComp and moveComp:IsValid() then
+                    moveComp.GravityScale = 0.0
+                    local horizSpeed = math.sqrt(interpVx * interpVx + interpVy * interpVy)
+                    local isAirborne = HasFlag(rp.flags, FLAG_FALLING) or (math.abs(interpVz) > 85.0)
+
+                    if isAirborne ~= (proxyAirborne[cid] == true) then
+                        proxyAirborne[cid] = isAirborne
+                        pcall(function() moveComp:SetMovementMode(isAirborne and 3 or 1, 0) end)
+                        moveComp.GravityScale = 0.0
+                    end
+
+                    if horizSpeed > 15.0 then
+                        local dirX = interpVx / horizSpeed
+                        local dirY = interpVy / horizSpeed
+                        local moveScale = math.min(1.0, horizSpeed / 600.0)
+                        local accelMag = 2048.0 * moveScale
+                        moveComp.Velocity = { X = interpVx, Y = interpVy, Z = interpVz }
+                        pcall(function()
+                            moveComp.Acceleration = { X = dirX * accelMag, Y = dirY * accelMag, Z = 0.0 }
+                        end)
+                        pcall(function()
+                            pawn:AddMovementInput({ X = dirX, Y = dirY, Z = 0.0 }, moveScale, true)
+                        end)
+                    else
+                        moveComp.Velocity = { X = 0.0, Y = 0.0, Z = isAirborne and interpVz or 0.0 }
+                        pcall(function()
+                            moveComp.Acceleration = { X = 0.0, Y = 0.0, Z = 0.0 }
+                        end)
+                    end
+                end
+            end)
+        end
+    end
+end
+
+local function ApplyRemotePlayers(localPawn, pc, curMap)
+    local spares = nil
+    local missingProxy = false
+    local effMyTeam = GetEffectiveLocalTeam()
+    local localTeamKey = (not isSpectator and localPawn and localPawn:IsValid()) and GetRawPawnTeamKey(localPawn) or nil
+
+    for cid, rp in pairs(remotePlayers) do
+        local remoteDead = ((math.floor((rp.flags or 0) / FLAG_DEAD) % 2) == 1)
+        local pawn = pawnAssignments[cid]
+        local wantEnemy = (not isSpectator) and (rp.team ~= effMyTeam)
+
+        -- Validate existing proxy is still alive, valid, and on the right team affiliation
         if pawn then
             if not pawn:IsValid() then
                 pawn = nil
                 pawnAssignments[cid] = nil
                 proxyLastHP[cid] = nil
+                proxyAirborne[cid] = nil
             else
-                local curHP = GetPawnHP(pawn, nil)
-                if curHP ~= nil then
-                    local prevHP = proxyLastHP[cid]
-                    if prevHP ~= nil and (prevHP - curHP) >= 1.0 and (prevHP - curHP) < 3000.0 and not remoteDead then
-                        if myTeam < 0 or rp.team ~= myTeam then
-                            local dmg = math.floor((prevHP - curHP) + 0.5)
-                            evSeqCounter = evSeqCounter + 1
-                            local evId = string.format("%s_%d_%d", myClientId, tickCounter, evSeqCounter)
-                            pendingOutEvents[#pendingOutEvents + 1] = string.format("DMG,%s,%s,%d", evId, cid, dmg)
-                            Log(string.format("Landed PvP hit on %s for %d dmg!", tostring(rp.name), dmg))
-                        end
-                    end
-                    if curHP <= 0.5 then
-                        -- Proxy died locally; release it so a fresh proxy binds seamlessly
+                if localTeamKey then
+                    local proxyKey = GetRawPawnTeamKey(pawn)
+                    if proxyKey and ((wantEnemy and proxyKey == localTeamKey) or ((not wantEnemy) and proxyKey ~= localTeamKey)) then
+                        -- Proxy affiliation no longer matches (e.g. after CHEAT_SetTeam applied); rebind cleanly
                         SetPawnActiveVisibility(pawn, false)
                         pawn = nil
                         pawnAssignments[cid] = nil
                         proxyLastHP[cid] = nil
-                    else
-                        proxyLastHP[cid] = curHP
+                        proxyAirborne[cid] = nil
+                    end
+                end
+                if pawn then
+                    local curHP = GetPawnHP(pawn, nil)
+                    if curHP ~= nil then
+                        local prevHP = proxyLastHP[cid]
+                        if prevHP ~= nil and (prevHP - curHP) >= 1.0 and (prevHP - curHP) < 3000.0 and not remoteDead then
+                            if rp.team ~= effMyTeam then
+                                local dmg = math.floor((prevHP - curHP) + 0.5)
+                                evSeqCounter = evSeqCounter + 1
+                                local evId = string.format("%s_%d_%d", myClientId, tickCounter, evSeqCounter)
+                                pendingOutEvents[#pendingOutEvents + 1] = string.format("DMG,%s,%s,%d", evId, cid, dmg)
+                                Log(string.format("Landed PvP hit on %s for %d dmg!", tostring(rp.name), dmg))
+                            end
+                        end
+                        if curHP <= 0.5 then
+                            -- Proxy died locally; release it so a fresh proxy binds seamlessly
+                            SetPawnActiveVisibility(pawn, false)
+                            pawn = nil
+                            pawnAssignments[cid] = nil
+                            proxyLastHP[cid] = nil
+                            proxyAirborne[cid] = nil
+                        else
+                            proxyLastHP[cid] = curHP
+                        end
                     end
                 end
             end
@@ -1164,11 +1568,13 @@ local function ApplyRemotePlayers(localPawn, pc, curMap)
                 pawn = chosen
                 pawnAssignments[cid] = pawn
                 parkedBotPawns[chosenFn] = nil
+                proxyAirborne[cid] = nil
                 DisableAIOnPawn(pawn)
                 ForcePawnTeam(pawn, rp.team)
                 SetPawnActiveVisibility(pawn, true)
                 proxyLastHP[cid] = GetPawnHP(pawn, nil)
-                Log(string.format("Bound PvP proxy for %s (%s, Team %d) -> %s", tostring(rp.name), tostring(rp.hero), rp.team, tostring(chosenFn)))
+                Log(string.format("Bound PvP proxy for %s (%s, RoomTeam=%d, MyTeam=%d) -> %s",
+                    tostring(rp.name), tostring(rp.hero), rp.team, effMyTeam, tostring(chosenFn)))
             else
                 missingProxy = true
             end
@@ -1179,50 +1585,6 @@ local function ApplyRemotePlayers(localPawn, pc, curMap)
                 SetPawnActiveVisibility(pawn, false)
             else
                 SetPawnActiveVisibility(pawn, true)
-                if rp.x ~= 0 or rp.y ~= 0 or rp.z ~= 0 then
-                    pcall(function()
-                        -- Time-indexed 2-snapshot jitter buffer + gentle velocity dead-reckoning (reconciles 30fps vs 120fps peers)
-                        local nowC = os.clock()
-                        local dtSnap = rp.snapDt or 0.035
-                        local elapsed = math.max(0.0, nowC - (rp.snapClock or nowC))
-                        local t = elapsed / dtSnap
-                        local px = rp.prevX or rp.x
-                        local py = rp.prevY or rp.y
-                        local pz = rp.prevZ or rp.z
-                        local interpX, interpY, interpZ
-                        if (px - rp.x) * (px - rp.x) + (py - rp.y) * (py - rp.y) + (pz - rp.z) * (pz - rp.z) > 360000.0 then
-                            -- Large teleport/respawn (>6m): snap immediately without lerp trail
-                            interpX, interpY, interpZ = rp.x, rp.y, rp.z
-                        elseif t <= 1.0 then
-                            interpX = px + (rp.x - px) * t
-                            interpY = py + (rp.y - py) * t
-                            interpZ = pz + (rp.z - pz) * t
-                        else
-                            local extraDt = math.min(0.045, elapsed - dtSnap)
-                            interpX = rp.x + (rp.vx or 0) * extraDt
-                            interpY = rp.y + (rp.vy or 0) * extraDt
-                            interpZ = rp.z + (rp.vz or 0) * extraDt
-                        end
-                        local interpYaw = ShortestAngleLerp(rp.prevYaw or rp.yaw or 0.0, rp.yaw or 0.0, math.min(1.0, t))
-                        rp.renderX, rp.renderY, rp.renderZ, rp.renderYaw = interpX, interpY, interpZ, interpYaw
-
-                        local targetLoc = { X = interpX, Y = interpY, Z = interpZ }
-                        local targetRot = { Pitch = 0.0, Yaw = interpYaw, Roll = 0.0 }
-                        local okSet = pcall(function()
-                            pawn:K2_SetActorLocationAndRotation(targetLoc, targetRot, false, {}, true)
-                        end)
-                        if not okSet then
-                            pcall(function() pawn:K2_TeleportTo(targetLoc, targetRot) end)
-                        end
-                        pcall(function()
-                            local moveComp = pawn.CharacterMovement
-                            if moveComp and moveComp:IsValid() then
-                                moveComp.GravityScale = 0.0
-                                moveComp.Velocity = { X = rp.vx or 0.0, Y = rp.vy or 0.0, Z = rp.vz or 0.0 }
-                            end
-                        end)
-                    end)
-                end
 
                 -- Aim proxy where the remote player is aiming (needed for replayed shots)
                 DriveProxyController(cid, pawn, rp)
@@ -1274,25 +1636,19 @@ local function WriteBookmarkSnapshot(tag)
     end
 end
 
--- ~30 Hz game sync loop (dormant when ENABLED=0)
-LoopAsync(33, function()
-    tickCounter = tickCounter + 1
-
-    if tickCounter < startupDelayTicks then
+-- Render-frame-paced visual interpolation (~60-120 Hz via EngineTick) + 30 Hz network/GAS sync cadence
+LoopAsync(8, function()
+    local nowOuter = os.clock()
+    if (nowOuter - bootClock) < 5.5 then
         return false
     end
 
     if not syncEnabled then
-        if tickCounter % 45 == 0 then
+        if (nowOuter - lastIdleConfigClock) >= 1.5 then
+            lastIdleConfigClock = nowOuter
             CheckConfig()
         end
         return false
-    end
-
-    if tickCounter % 120 == 0 then
-        if not CheckConfig() then
-            return false
-        end
     end
 
     if inGameTick then
@@ -1302,72 +1658,92 @@ LoopAsync(33, function()
 
     ExecuteInGameThread(function()
         local ok, err = pcall(function()
-            if (not cachedPC) or (not cachedPC:IsValid()) or (tickCounter - lastPCScanTick >= 90) then
-                cachedPC = GetLocalPlayerController()
-                lastPCScanTick = tickCounter
-            end
-            local pc = cachedPC
-            if not pc or not pc:IsValid() then return end
+            local nowGT = os.clock()
+            local doNetSync = ((nowGT - lastNetSyncClock) >= 0.032)
 
-            local curMap = UpdateCurrentMapFile(pc)
-            local inArena = (curMap ~= "" and not string.find(curMap, "MainMenu"))
-            local localPawn = inArena and GetLocalPawn(pc) or nil
-            if localPawn and localPawn:IsValid() then
-                local okFn, pfn = pcall(function() return localPawn:GetFullName() end)
-                if okFn and pfn and pfn ~= lastLocalPawnFn then
-                    lastLocalPawnFn = pfn
-                    localPrevActive = {}
-                    localAbilitySeeded = false
-                    localLastHP = GetPawnHP(localPawn, pc)
-                    pendingSelfDmgCredit = 0
-                    recentNativeDmg = 0
-                else
-                    local curLocalHP = GetPawnHP(localPawn, pc)
-                    if curLocalHP ~= nil then
-                        if localLastHP ~= nil and (localLastHP - curLocalHP) >= 1.0 then
-                            local rawDrop = localLastHP - curLocalHP
-                            local credited = math.min(rawDrop, pendingSelfDmgCredit)
-                            pendingSelfDmgCredit = math.max(0, pendingSelfDmgCredit - credited)
-                            local nativeDrop = rawDrop - credited
-                            if nativeDrop >= 1.0 then
-                                recentNativeDmg = math.min(2000, recentNativeDmg + nativeDrop)
-                                recentNativeDmgClock = os.clock()
-                            end
-                        end
-                        localLastHP = curLocalHP
+            if doNetSync then
+                lastNetSyncClock = nowGT
+                tickCounter = tickCounter + 1
+
+                if tickCounter % 120 == 0 then
+                    if not CheckConfig() then
+                        return
                     end
                 end
-            else
-                lastLocalPawnFn = ""
-                localLastHP = nil
-                pendingSelfDmgCredit = 0
-            end
-            if tickCounter % 15 == 0 then
-                UpdateLocalMetaFile(localPawn, pc, inArena)
+
+                if (not cachedPC) or (not cachedPC:IsValid()) or (tickCounter - lastPCScanTick >= 90) then
+                    cachedPC = GetLocalPlayerController()
+                    lastPCScanTick = tickCounter
+                end
+                local pc = cachedPC
+                if not pc or not pc:IsValid() then return end
+
+                local curMap = UpdateCurrentMapFile(pc)
+                local inArena = (curMap ~= "" and not string.find(curMap, "MainMenu"))
+                local localPawn = inArena and GetLocalPawn(pc) or nil
+                if localPawn and localPawn:IsValid() then
+                    EnsureLocalArenaTeamApplied(pc, localPawn)
+                    local okFn, pfn = pcall(function() return localPawn:GetFullName() end)
+                    if okFn and pfn and pfn ~= lastLocalPawnFn then
+                        lastLocalPawnFn = pfn
+                        localPrevActive = {}
+                        localAbilitySeeded = false
+                        localLastHP = GetPawnHP(localPawn, pc)
+                        pendingSelfDmgCredit = 0
+                        recentNativeDmg = 0
+                    else
+                        local curLocalHP = GetPawnHP(localPawn, pc)
+                        if curLocalHP ~= nil then
+                            if localLastHP ~= nil and (localLastHP - curLocalHP) >= 1.0 then
+                                local rawDrop = localLastHP - curLocalHP
+                                local credited = math.min(rawDrop, pendingSelfDmgCredit)
+                                pendingSelfDmgCredit = math.max(0, pendingSelfDmgCredit - credited)
+                                local nativeDrop = rawDrop - credited
+                                if nativeDrop >= 1.0 then
+                                    recentNativeDmg = math.min(2000, recentNativeDmg + nativeDrop)
+                                    recentNativeDmgClock = nowGT
+                                end
+                            end
+                            localLastHP = curLocalHP
+                        end
+                    end
+                else
+                    lastLocalPawnFn = ""
+                    localLastHP = nil
+                    pendingSelfDmgCredit = 0
+                end
+                if tickCounter % 15 == 0 then
+                    UpdateLocalMetaFile(localPawn, pc, inArena)
+                end
+
+                local localPayload = BuildLocalPayload(pc, localPawn)
+                ExchangeStateWithBridge(localPayload)
+                ExtractRoundGoEvents()
+
+                if inArena then
+                    -- Auto-skip disabled so Buy Phase / Item Shop / Ready Up (X) remain unlocked on arena load.
+                    -- Inbound GO events only trigger when Host explicitly presses F2 to sync-skip warmup.
+                    if roundGoPending and localPawn and localPawn:IsValid() then
+                        roundGoPending = false
+                        ApplyRoundGo(pc)
+                    end
+                    ProcessInboundCombatEvents(pc, localPawn)
+                    if next(remotePlayers) ~= nil then
+                        ApplyRemotePlayers(localPawn, pc, curMap)
+                    end
+                    -- Park/hide any extra wandering AI bots once per second for pure Target A PvP
+                    if localPawn and (tickCounter % 30 == 0) then
+                        SuppressUnassignedWanderingBots(localPawn)
+                    end
+                else
+                    -- Not in an arena: drop stale action events so they don't replay on next load
+                    pendingInEvents = {}
+                end
             end
 
-            local localPayload = BuildLocalPayload(pc, localPawn)
-            ExchangeStateWithBridge(localPayload)
-            ExtractRoundGoEvents()
-
-            if inArena then
-                -- Auto-skip disabled so Buy Phase / Item Shop / Ready Up (X) remain unlocked on arena load.
-                -- Inbound GO events only trigger when Host explicitly presses F2 to sync-skip warmup.
-                if roundGoPending and localPawn and localPawn:IsValid() then
-                    roundGoPending = false
-                    ApplyRoundGo(pc)
-                end
-                ProcessInboundCombatEvents(pc, localPawn)
-                if next(remotePlayers) ~= nil then
-                    ApplyRemotePlayers(localPawn, pc, curMap)
-                end
-                -- Park/hide any extra wandering AI bots once per second for pure Target A PvP
-                if localPawn and (tickCounter % 30 == 0) then
-                    SuppressUnassignedWanderingBots(localPawn)
-                end
-            else
-                -- Not in an arena: drop stale action events so they don't replay on next load
-                pendingInEvents = {}
+            -- Run smooth 45ms-buffered proxy interpolation + AnimBlueprint driving on EVERY rendered frame
+            if lastWrittenMap ~= "" and not string.find(lastWrittenMap, "MainMenu") and next(remotePlayers) ~= nil then
+                InterpolateRemoteProxiesVisual()
             end
         end)
         if not ok then

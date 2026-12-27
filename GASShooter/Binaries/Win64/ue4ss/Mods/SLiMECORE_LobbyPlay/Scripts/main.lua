@@ -117,8 +117,10 @@ local function GetConfiguredTeam()
             local content = f:read("*a")
             f:close()
             if content and content:match("ENABLED=1") then
-                local t = content:match("TEAM=(-?%d+)")
-                if t and tonumber(t) ~= -1 then return t end
+                local t = content:match("\nTEAM=(-?%d+)") or content:match("^TEAM=(-?%d+)")
+                if t and tonumber(t) and tonumber(t) >= 0 then return t end
+                local at = content:match("\nAUTH_TEAM=(-?%d+)") or content:match("^AUTH_TEAM=(-?%d+)")
+                if at and tonumber(at) and tonumber(at) >= 0 then return at end
             end
         end
     end

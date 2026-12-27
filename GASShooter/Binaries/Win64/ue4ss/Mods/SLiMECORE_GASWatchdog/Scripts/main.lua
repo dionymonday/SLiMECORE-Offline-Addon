@@ -363,7 +363,15 @@ local function CleanupOrphanedTargetActors(ultName)
                             end)
                         end
                         if isOwnedByLocal then
-                            pcall(function() ta:CancelTargeting() end)
+                            pcall(function()
+                                local hasValidAsc = false
+                                pcall(function()
+                                    hasValidAsc = (ta.OwningAbility ~= nil and ta.OwningAbility:IsValid())
+                                end)
+                                if hasValidAsc then
+                                    ta:CancelTargeting()
+                                end
+                            end)
                             pcall(function() ta:K2_DestroyActor() end)
                             cleanedNames[#cleanedNames + 1] = clsName
                         end
