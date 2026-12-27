@@ -178,7 +178,7 @@ Interactable.BuffingShrine,True
 Experiment.ReduceStaminaRegenInCombat,False
 Experiment.PauseStaminaRegenInCombat,False
 CloudSave,False
-Interactable.VerticalDoors,True
+Interactable.VerticalDoors,False
 Experiment.HeroFormSlimeAbility,False
 Experiment.Dash,False
 Experiment.PauseSlimeformSpeedAfterTakingDamage,False

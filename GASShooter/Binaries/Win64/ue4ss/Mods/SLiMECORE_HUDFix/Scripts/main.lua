@@ -474,11 +474,60 @@ local function ToggleItemStore()
     end
 end
 
+-- Clears unfinished developer test doors (BP_TwoWayDoorTest_C) & arena round gates in Tutorial_InWorld
+-- that otherwise stay permanently locked shut because Tutorial has no RoundBegun / Entity.Player Pawn ASC tag.
+local clearedTutorialActors = {}
+local function ClearBrokenTutorialDoors()
+    local pc = GetLocalPlayerController()
+    if not pc or not pc:IsValid() then return end
+    local okFn, pcFn = pcall(function() return pc:GetFullName() end)
+    if not okFn or not pcFn then return end
+    local inTutorial = (string.find(pcFn, "Tutorial", 1, true) ~= nil)
+
+    -- 1. BP_TwoWayDoorTest_C: unfinished vertical test gate that never opens on overlap
+    local testDoors = FindAllOf("BP_TwoWayDoorTest_C")
+    if testDoors then
+        for _, d in ipairs(testDoors) do
+            if d and d:IsValid() then
+                local okD, dfn = pcall(function() return d:GetFullName() end)
+                if okD and dfn and not string.find(dfn, "Default__", 1, true) and not clearedTutorialActors[dfn] then
+                    clearedTutorialActors[dfn] = true
+                    pcall(function() d:SetActorEnableCollision(false) end)
+                    pcall(function() d:SetActorHiddenInGame(true) end)
+                    pcall(function() d:K2_DestroyActor() end)
+                    Log("[TutorialFix] Removed locked developer test gate: " .. tostring(dfn))
+                end
+            end
+        end
+    end
+
+    -- 2. In Tutorial maps only: open/clear Arena StartingGates that wait for OnRoundState_RoundBegun
+    if inTutorial then
+        for _, clsName in ipairs({ "BP_StartingGate_Medium_C", "BP_StartingGate_Wide_C" }) do
+            local gates = FindAllOf(clsName)
+            if gates then
+                for _, g in ipairs(gates) do
+                    if g and g:IsValid() then
+                        local okG, gfn = pcall(function() return g:GetFullName() end)
+                        if okG and gfn and not string.find(gfn, "Default__", 1, true) and not clearedTutorialActors[gfn] then
+                            clearedTutorialActors[gfn] = true
+                            pcall(function() g:SetActorEnableCollision(false) end)
+                            pcall(function() g:SetActorHiddenInGame(true) end)
+                            Log("[TutorialFix] Opened arena starting gate in Tutorial: " .. tostring(gfn))
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 LoopAsync(4000, function()
     if inHudTick then return false end
     inHudTick = true
     ExecuteInGameThread(function()
         pcall(function()
+            ClearBrokenTutorialDoors()
             RestoreHUD("AutoCheck", false)
         end)
         inHudTick = false
