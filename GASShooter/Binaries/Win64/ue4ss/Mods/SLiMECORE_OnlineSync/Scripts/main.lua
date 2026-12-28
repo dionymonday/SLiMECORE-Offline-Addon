@@ -102,6 +102,7 @@ local pawnAssignments = {}   -- clientId -> UObject (Pawn)
 local proxyLastHP = {}       -- clientId -> number (Health + Shield)
 local proxyPrevFlags = {}    -- clientId -> integer
 local proxyAirborne = {}     -- clientId -> boolean
+local proxyMorphState = {}   -- clientId -> { tok = string, attempts = int, lastClock = number, ctrl = UObject }
 local pawnVisCache = {}      -- pawnFullName -> boolean
 local aiDisabledPawns = {}   -- pawnFullName -> true
 local parkedBotPawns = {}    -- pawnFullName -> true
@@ -640,6 +641,7 @@ local function ParseRemotePeersList(listLine)
             proxyLastHP[cid] = nil
             proxyPrevFlags[cid] = nil
             proxyAirborne[cid] = nil
+            proxyMorphState[cid] = nil
             proxyReplayOkTime[cid] = nil
             proxyBrainTick[cid] = nil
         end
@@ -957,25 +959,32 @@ local function GetRawPawnTeamKey(pawn)
     return key, num
 end
 
-local function GetPawnTeam(pawn)
-    local _, num = GetRawPawnTeamKey(pawn)
-    if num == 0 or num == 1 then
-        return num
-    end
+-- SLiMECORE UE5 ATeamState / CHEAT_SetTeam uses 1-based team IDs (1 = Blue, 2 = Red),
+-- while P2P Room protocol & launcher use 0-based team IDs (0 = Blue, 1 = Red, 2 = Spectator).
+local function NativeTeamToRoomTeam(nativeNum)
+    if nativeNum == 1 then return 0 end
+    if nativeNum == 2 then return 1 end
+    if nativeNum == 0 then return 0 end
     return -1
 end
 
-local function ForcePawnTeam(pawn, targetTeam)
+local function GetPawnTeam(pawn)
+    local _, num = GetRawPawnTeamKey(pawn)
+    return NativeTeamToRoomTeam(num)
+end
+
+local function ForcePawnTeam(pawn, targetRoomTeam)
     if not pawn or not pawn:IsValid() then return end
+    local nativeTeam = (targetRoomTeam == 0 or targetRoomTeam == 1) and (targetRoomTeam + 1) or targetRoomTeam
     pcall(function()
         local ps = pawn.PlayerState
         if ps and ps:IsValid() and ps.TeamId ~= nil then
-            ps.TeamId = targetTeam
+            ps.TeamId = nativeTeam
         end
     end)
     pcall(function()
         if pawn.TeamComponent and pawn.TeamComponent:IsValid() and pawn.TeamComponent.TeamId ~= nil then
-            pawn.TeamComponent.TeamId = targetTeam
+            pawn.TeamComponent.TeamId = nativeTeam
         end
     end)
     pcall(function()
@@ -993,30 +1002,73 @@ local function EnsureLocalArenaTeamApplied(pc, localPawn)
     if (os.clock() - appliedArenaTeamClock) < 2.0 then return end
     appliedArenaTeam = effTeam
     appliedArenaTeamClock = os.clock()
+    local ueTeamId = effTeam + 1 -- 0 -> CHEAT_SetTeam 1 (Blue), 1 -> CHEAT_SetTeam 2 (Red)
     pcall(function()
         local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
         if ksl and ksl:IsValid() then
-            Log(string.format("Applying authoritative PvP team -> CHEAT_SetTeam %d (slot=%d)", effTeam, mySlot))
-            ksl:ExecuteConsoleCommand(pc, "CHEAT_SetTeam " .. tostring(effTeam), pc)
+            Log(string.format("Applying authoritative PvP team -> CHEAT_SetTeam %d (roomTeam=%d, slot=%d)", ueTeamId, effTeam, mySlot))
+            ksl:ExecuteConsoleCommand(pc, "CHEAT_SetTeam " .. tostring(ueTeamId), pc)
         end
     end)
 end
 
 local KNOWN_HERO_TOKENS = {
-    { tok = "scanner",  name = "Scanner" },
-    { tok = "calico",   name = "Calico" },
-    { tok = "cilantro", name = "Cilantro" },
-    { tok = "selector", name = "Selector" },
-    { tok = "anise",    name = "Anise" },
-    { tok = "toxic",    name = "Toxic" },
-    { tok = "knight",   name = "Knight" },
-    { tok = "buster",   name = "Buster" },
-    { tok = "operator", name = "Operator" },
-    { tok = "marker",   name = "Marker" },
-    { tok = "sniper",   name = "Sniper" },
-    { tok = "glutton",  name = "Glutton" },
-    { tok = "arms",     name = "Arms" },
-    { tok = "basil",    name = "Basil" },
+    { tok = "perfectcell", name = "PerfectCell" },
+    { tok = "hercule",     name = "Hercule" },
+    { tok = "scanner",     name = "Scanner" },
+    { tok = "calico",      name = "Calico" },
+    { tok = "cilantro",    name = "Knight" },
+    { tok = "selector",    name = "Selector" },
+    { tok = "anise",       name = "Anise" },
+    { tok = "toxic",       name = "Toxic" },
+    { tok = "knight",      name = "Knight" },
+    { tok = "buster",      name = "Buster" },
+    { tok = "operator",    name = "Operator" },
+    { tok = "marker",      name = "Marker" },
+    { tok = "sniper",      name = "Sniper" },
+    { tok = "glutton",     name = "Glutton" },
+    { tok = "juno",        name = "Juno" },
+    { tok = "arms",        name = "Arms" },
+    { tok = "rem",         name = "Rem" },
+    { tok = "basil",       name = "Basil" },
+}
+
+local HERO_PAWNDATA_PATHS = {
+    anise       = "/Game/Characters/Heroes/Anise/PawnData_Anise.PawnData_Anise",
+    basil       = "/Game/Characters/Heroes/Basil/PawnData_Basil.PawnData_Basil",
+    calico      = "/Game/Characters/Heroes/Calico/PawnData_Calico.PawnData_Calico",
+    knight      = "/Game/Characters/Heroes/Cilantro/PawnData_Knight.PawnData_Knight",
+    scanner     = "/Game/Characters/Heroes/Scanner/PawnData_Scanner.PawnData_Scanner",
+    selector    = "/Game/Characters/Heroes/Selector/PawnData_Selector.PawnData_Selector",
+    toxic       = "/Game/Characters/Heroes/ToxicPersonality/PawnData_ToxicPersonality.PawnData_ToxicPersonality",
+    operator    = "/Game/Characters/Heroes/Operator/PawnData_Operator.PawnData_Operator",
+    arms        = "/Game/Characters/Heroes/Arms/PawnData_Arms.PawnData_Arms",
+    buster      = "/Game/Characters/Heroes/Buster/PawnData_Buster.PawnData_Buster",
+    glutton     = "/Game/Characters/Heroes/Glutton/PawnData_Glutton.PawnData_Glutton",
+    marker      = "/Game/Characters/Heroes/Marker/PawnData_Marker.PawnData_Marker",
+    hercule     = "/Game/Characters/Heroes/Hercule/PawnData_Hercule.PawnData_Hercule",
+    perfectcell = "/Game/Characters/Heroes/PerfectCell/PawnData_PerfectCell.PawnData_PerfectCell",
+    rem         = "/Game/Characters/Heroes/Rem/PawnData_Rem.PawnData_Rem",
+    juno        = "/Game/Characters/Heroes/Juno/PawnData_Juno.PawnData_Juno",
+}
+
+local HERO_BP_PACKAGES = {
+    anise       = "/Game/Characters/Heroes/Anise/BP_Anise",
+    basil       = "/Game/Characters/Heroes/Basil/BP_Basil",
+    calico      = "/Game/Characters/Heroes/Calico/BP_Calico",
+    knight      = "/Game/Characters/Heroes/Cilantro/BP_Knight",
+    scanner     = "/Game/Characters/Heroes/Scanner/BP_Scanner",
+    selector    = "/Game/Characters/Heroes/Selector/BP_Selector",
+    toxic       = "/Game/Characters/Heroes/ToxicPersonality/BP_Toxic",
+    operator    = "/Game/Characters/Heroes/Operator/BP_Operator_Eh",
+    arms        = "/Game/Characters/Heroes/Arms/BP_Arms_Eh",
+    buster      = "/Game/Characters/Heroes/Buster/BP_Buster_Eh",
+    glutton     = "/Game/Characters/Heroes/Glutton/BP_Glutton",
+    marker      = "/Game/Characters/Heroes/Marker/BP_Marker",
+    hercule     = "/Game/Characters/Heroes/Hercule/BP_Hercule",
+    perfectcell = "/Game/Characters/Heroes/PerfectCell/BP_PerfectCell",
+    rem         = "/Game/Characters/Heroes/Rem/BP_Rem",
+    juno        = "/Game/Characters/Heroes/Juno/BP_Juno",
 }
 
 local function DetectLocalHeroName(pawn)
@@ -1041,24 +1093,30 @@ local function UpdateLocalMetaFile(localPawn, pc, inArena)
         return
     end
     if isSpectator then return end
+    -- Only adopt in-game detected team if manual team wasn't locked AND authoritative arena team already settled (>3.5s)
+    local allowLiveTeamAdopt = (appliedArenaTeam ~= nil) and ((os.clock() - appliedArenaTeamClock) > 3.5)
     local detTeam = nil
-    if localPawn and localPawn:IsValid() then
-        local t = GetPawnTeam(localPawn)
-        if t == 0 or t == 1 then detTeam = t end
-    end
-    if detTeam == nil and pc and pc:IsValid() then
-        pcall(function()
-            local ps = pc.PlayerState
-            if ps and ps:IsValid() and ps.TeamId ~= nil then
-                local t = tonumber(ps.TeamId) or -1
-                if t == 0 or t == 1 then detTeam = t end
-            end
-        end)
+    if allowLiveTeamAdopt then
+        if localPawn and localPawn:IsValid() then
+            local t = GetPawnTeam(localPawn)
+            if t == 0 or t == 1 then detTeam = t end
+        end
+        if detTeam == nil and pc and pc:IsValid() then
+            pcall(function()
+                local ps = pc.PlayerState
+                if ps and ps:IsValid() and ps.TeamId ~= nil then
+                    local t = NativeTeamToRoomTeam(tonumber(ps.TeamId) or -1)
+                    if t == 0 or t == 1 then detTeam = t end
+                end
+            end)
+        end
     end
     local detHero = DetectLocalHeroName(localPawn)
     if detTeam ~= nil then
         liveDetectedTeam = detTeam
-        myTeam = detTeam
+        if myTeam >= 0 then
+            myTeam = detTeam
+        end
     end
     if detHero ~= nil then
         liveDetectedHero = detHero
@@ -1084,12 +1142,178 @@ end
 
 local function HeroToClassToken(heroName)
     local h = string.lower(Trim(heroName or ""))
-    if h == "claypool" or h == "knight" then return "knight" end
+    if h == "claypool" or h == "klaypool" or h == "knight" or h == "cilantro" then return "knight" end
     if h == "nova" or h == "selector" or h == "hatch" then return "selector" end
-    if h == "fugu" or h == "toxic" then return "toxic" end
+    if h == "fugu" or h == "toxic" or h == "toxicpersonality" then return "toxic" end
     if h == "pop" or h == "buster" then return "buster" end
+    if h == "vandal" or h == "anise" then return "anise" end
+    if h == "momo" or h == "calico" then return "calico" end
+    if h == "lyth" or h == "basil" then return "basil" end
+    if h == "miku" or h == "glutton" then return "glutton" end
+    if h == "cell" or h == "perfectcell" or h == "perfect cell" then return "perfectcell" end
     if #h > 0 then return h end
     return "basil"
+end
+
+local function PawnMatchesHero(pawn, heroName)
+    if not pawn or not pawn:IsValid() then return false end
+    local ok, fn = pcall(function() return pawn:GetFullName() end)
+    if not ok or not fn then return false end
+    local heroTok = HeroToClassToken(heroName)
+    return string.find(string.lower(fn), heroTok, 1, true) ~= nil
+end
+
+local function FindOrLoadAssetObject(objPath)
+    if not objPath or #objPath == 0 then return nil end
+    local obj = nil
+    pcall(function() obj = StaticFindObject(objPath) end)
+    if obj and obj:IsValid() then return obj end
+    local pkgPath = objPath:match("^([^%.]+)") or objPath
+    pcall(function()
+        if LoadAsset then
+            LoadAsset(pkgPath)
+        end
+    end)
+    pcall(function() obj = StaticFindObject(objPath) end)
+    if obj and obj:IsValid() then return obj end
+    return nil
+end
+
+local function FindPawnDataComponentForPlayerState(ps)
+    if not ps or not ps:IsValid() then return nil end
+    local found = nil
+    pcall(function()
+        if ps.PawnDataComponent and ps.PawnDataComponent:IsValid() then
+            found = ps.PawnDataComponent
+        end
+    end)
+    if found then return found end
+    local psFn = ""
+    pcall(function() psFn = ps:GetFullName() end)
+    if psFn == "" then return nil end
+    pcall(function()
+        local comps = FindAllOf("SWPawnDataComponent")
+        if comps then
+            for _, c in ipairs(comps) do
+                if c and c:IsValid() then
+                    local okO, own = pcall(function() return c:GetOwner() end)
+                    if okO and own and own:IsValid() then
+                        local okF, ofn = pcall(function() return own:GetFullName() end)
+                        if okF and ofn == psFn then
+                            found = c
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    return found
+end
+
+-- Morphs a spare AI bot into the exact Hero class selected by the remote player (e.g. Nova -> PawnData_Selector -> BP_Selector_C)
+-- when Meta_Assault_AI's random 5-bot pool did not spawn that Hero or when the player switches Heroes in the Locker Room.
+local function TryMorphProxyToHero(cid, pawn, heroName)
+    if not pawn or not pawn:IsValid() then return pawn end
+    local heroTok = HeroToClassToken(heroName)
+    if PawnMatchesHero(pawn, heroName) then return pawn end
+
+    local pdPath = HERO_PAWNDATA_PATHS[heroTok]
+    if not pdPath then return pawn end
+
+    local nowC = os.clock()
+    local st = proxyMorphState[cid]
+    if not st or st.tok ~= heroTok then
+        st = { tok = heroTok, attempts = 0, lastClock = -999, ctrl = nil }
+        proxyMorphState[cid] = st
+    end
+    if st.attempts >= 3 or (nowC - st.lastClock) < 2.0 then
+        return pawn
+    end
+    st.attempts = st.attempts + 1
+    st.lastClock = nowC
+
+    local bpPkg = HERO_BP_PACKAGES[heroTok]
+    if bpPkg then
+        pcall(function()
+            if LoadAsset then LoadAsset(bpPkg) end
+        end)
+    end
+    local pdObj = FindOrLoadAssetObject(pdPath)
+    if not pdObj or not pdObj:IsValid() then
+        Log(string.format("Hero morph skipped for %s: PawnData asset not found (%s)", tostring(heroName), pdPath))
+        return pawn
+    end
+
+    local ctrl = nil
+    local ps = nil
+    pcall(function() ctrl = pawn.Controller end)
+    if (not ctrl or not ctrl:IsValid()) and st.ctrl and st.ctrl:IsValid() then
+        ctrl = st.ctrl
+    end
+    pcall(function() ps = pawn.PlayerState end)
+    if (not ps or not ps:IsValid()) and ctrl and ctrl:IsValid() then
+        pcall(function() ps = ctrl.PlayerState end)
+    end
+    if not ctrl or not ctrl:IsValid() or not ps or not ps:IsValid() then
+        return pawn
+    end
+    st.ctrl = ctrl
+
+    local pdComp = FindPawnDataComponentForPlayerState(ps)
+    if not pdComp or not pdComp:IsValid() then
+        return pawn
+    end
+
+    -- Ensure actor + controller ticking is enabled before requesting class swap / respawn
+    pcall(function() pawn:SetActorTickEnabled(true) end)
+    pcall(function() ctrl:SetActorTickEnabled(true) end)
+    pcall(function() pdComp.AllowClassSwaps = true end)
+
+    -- 1. Try native RequestClassChange(ClassToChangeTo, bTryRestartTryPlayer=true)
+    pcall(function() pdComp:RequestClassChange(pdObj, true) end)
+
+    local newPawn = nil
+    pcall(function() newPawn = ctrl.Pawn end)
+    if newPawn and newPawn:IsValid() and PawnMatchesHero(newPawn, heroName) then
+        if pawn and pawn:IsValid() and pawn ~= newPawn then
+            pcall(function() pawn:SetActorHiddenInGame(true) end)
+            pcall(function() pawn:SetActorEnableCollision(false) end)
+        end
+        Log(string.format("Morphed PvP proxy to exact hero %s (%s) via RequestClassChange!", tostring(heroName), heroTok))
+        return newPawn
+    end
+
+    -- 2. Fallback (e.g. after LockerRoom closes): direct SetPawnData + GameModeBase:RestartPlayer(ctrl)
+    pcall(function() pdComp:SetPawnData(pdObj) end)
+    pcall(function()
+        local gms = FindAllOf("GameModeBase")
+        if gms then
+            for _, gm in ipairs(gms) do
+                if gm and gm:IsValid() then
+                    local okG, gfn = pcall(function() return gm:GetFullName() end)
+                    if okG and gfn and not string.find(gfn, "Default__", 1, true) then
+                        if pawn and pawn:IsValid() then
+                            pcall(function() ctrl:UnPossess() end)
+                            pcall(function() pawn:SetActorHiddenInGame(true) end)
+                            pcall(function() pawn:SetActorEnableCollision(false) end)
+                            pcall(function() pawn:K2_DestroyActor() end)
+                        end
+                        pcall(function() gm:RestartPlayer(ctrl) end)
+                        break
+                    end
+                end
+            end
+        end
+    end)
+
+    newPawn = nil
+    pcall(function() newPawn = ctrl.Pawn end)
+    if newPawn and newPawn:IsValid() then
+        Log(string.format("Morphed PvP proxy to exact hero %s (%s) via SetPawnData+RestartPlayer!", tostring(heroName), heroTok))
+        return newPawn
+    end
+    return nil
 end
 
 local function DisableAIOnPawn(pawn)
@@ -1268,7 +1492,7 @@ local function PickBestProxyPawn(spares, rp)
             score = score + 18
         end
         if string.find(lowFn, heroTok, 1, true) then
-            score = score + 25
+            score = score + 55
         end
         if score > bestScore then
             bestScore = score
@@ -1314,6 +1538,7 @@ local function UpdateCurrentMapFile(pc)
         proxyLastHP = {}
         proxyPrevFlags = {}
         proxyAirborne = {}
+        proxyMorphState = {}
         pawnVisCache = {}
         aiDisabledPawns = {}
         parkedBotPawns = {}
@@ -1454,7 +1679,10 @@ local function InterpolateRemoteProxiesVisual()
                 rp.renderX, rp.renderY, rp.renderZ, rp.renderYaw = interpX, interpY, interpZ, interpYaw
                 rp.renderVx, rp.renderVy, rp.renderVz = interpVx, interpVy, interpVz
 
-                local targetLoc = { X = interpX, Y = interpY, Z = interpZ }
+                local isAirborne = HasFlag(rp.flags, FLAG_FALLING) or (math.abs(interpVz) > 85.0)
+                -- Add +2.0cm ground clearance while walking so AddMovementInput floor sweeps don't snag static mesh penetration
+                local liftZ = isAirborne and interpZ or (interpZ + 2.0)
+                local targetLoc = { X = interpX, Y = interpY, Z = liftZ }
                 local targetRot = { Pitch = 0.0, Yaw = interpYaw, Roll = 0.0 }
                 local okSet = pcall(function()
                     pawn:K2_SetActorLocationAndRotation(targetLoc, targetRot, false, {}, true)
@@ -1471,7 +1699,6 @@ local function InterpolateRemoteProxiesVisual()
                 if moveComp and moveComp:IsValid() then
                     moveComp.GravityScale = 0.0
                     local horizSpeed = math.sqrt(interpVx * interpVx + interpVy * interpVy)
-                    local isAirborne = HasFlag(rp.flags, FLAG_FALLING) or (math.abs(interpVz) > 85.0)
 
                     if isAirborne ~= (proxyAirborne[cid] == true) then
                         proxyAirborne[cid] = isAirborne
@@ -1514,7 +1741,22 @@ local function ApplyRemotePlayers(localPawn, pc, curMap)
         local pawn = pawnAssignments[cid]
         local wantEnemy = (not isSpectator) and (rp.team ~= effMyTeam)
 
-        -- Validate existing proxy is still alive, valid, and on the right team affiliation
+        -- Recover newly respawned pawn if a pending Hero morph controller just completed RestartPlayer
+        if (not pawn or not pawn:IsValid()) and proxyMorphState[cid] and proxyMorphState[cid].ctrl then
+            local mCtrl = proxyMorphState[cid].ctrl
+            if mCtrl and mCtrl:IsValid() then
+                local okP, cPawn = pcall(function() return mCtrl.Pawn end)
+                if okP and cPawn and cPawn:IsValid() then
+                    pawn = cPawn
+                    pawnAssignments[cid] = pawn
+                    DisableAIOnPawn(pawn)
+                    SetPawnActiveVisibility(pawn, true)
+                    proxyLastHP[cid] = GetPawnHP(pawn, nil)
+                end
+            end
+        end
+
+        -- Validate existing proxy is still alive, valid, on the right team affiliation, AND matches remote player's Hero!
         if pawn then
             if not pawn:IsValid() then
                 pawn = nil
@@ -1531,6 +1773,47 @@ local function ApplyRemotePlayers(localPawn, pc, curMap)
                         pawnAssignments[cid] = nil
                         proxyLastHP[cid] = nil
                         proxyAirborne[cid] = nil
+                    end
+                end
+                -- If remote player switched Heroes (e.g. picked Nova in Locker Room) or bound bot wasn't that Hero yet:
+                if pawn and not PawnMatchesHero(pawn, rp.hero) then
+                    if not spares then spares = GatherSpareHeroPawns(localPawn) end
+                    local hasExactSpare = false
+                    local heroTok = HeroToClassToken(rp.hero)
+                    for _, sp in ipairs(spares) do
+                        if string.find(string.lower(sp.fn), heroTok, 1, true) and (isSpectator or sp.isEnemyToLocal == nil or sp.isEnemyToLocal == wantEnemy) then
+                            hasExactSpare = true
+                            break
+                        end
+                    end
+                    if hasExactSpare then
+                        -- Swap to an already-spawned bot of the exact Hero & Team
+                        SetPawnActiveVisibility(pawn, false)
+                        pawn = nil
+                        pawnAssignments[cid] = nil
+                        proxyLastHP[cid] = nil
+                        proxyAirborne[cid] = nil
+                    else
+                        -- Morph this proxy bot's PlayerState PawnData directly into the exact Hero (e.g. PawnData_Selector = Nova)
+                        local morphed = TryMorphProxyToHero(cid, pawn, rp.hero)
+                        if morphed ~= pawn then
+                            pawn = morphed
+                            pawnAssignments[cid] = pawn
+                            proxyAirborne[cid] = nil
+                            if pawn and pawn:IsValid() then
+                                local mFn = ""
+                                pcall(function() mFn = pawn:GetFullName() end)
+                                parkedBotPawns[mFn] = nil
+                                aiDisabledPawns[mFn] = nil
+                                DisableAIOnPawn(pawn)
+                                SetPawnActiveVisibility(pawn, true)
+                                proxyLastHP[cid] = GetPawnHP(pawn, nil)
+                                Log(string.format("Bound morphed PvP proxy for %s (%s, RoomTeam=%d, MyTeam=%d) -> %s",
+                                    tostring(rp.name), tostring(rp.hero), rp.team, effMyTeam, tostring(mFn)))
+                            else
+                                proxyLastHP[cid] = nil
+                            end
+                        end
                     end
                 end
                 if pawn then
@@ -1565,16 +1848,28 @@ local function ApplyRemotePlayers(localPawn, pc, curMap)
             if not spares then spares = GatherSpareHeroPawns(localPawn) end
             local chosen, chosenFn = PickBestProxyPawn(spares, rp)
             if chosen then
-                pawn = chosen
-                pawnAssignments[cid] = pawn
-                parkedBotPawns[chosenFn] = nil
-                proxyAirborne[cid] = nil
-                DisableAIOnPawn(pawn)
-                ForcePawnTeam(pawn, rp.team)
-                SetPawnActiveVisibility(pawn, true)
-                proxyLastHP[cid] = GetPawnHP(pawn, nil)
-                Log(string.format("Bound PvP proxy for %s (%s, RoomTeam=%d, MyTeam=%d) -> %s",
-                    tostring(rp.name), tostring(rp.hero), rp.team, effMyTeam, tostring(chosenFn)))
+                if not PawnMatchesHero(chosen, rp.hero) then
+                    chosen = TryMorphProxyToHero(cid, chosen, rp.hero)
+                    chosenFn = ""
+                    if chosen and chosen:IsValid() then
+                        pcall(function() chosenFn = chosen:GetFullName() end)
+                    end
+                end
+                if chosen and chosen:IsValid() then
+                    pawn = chosen
+                    pawnAssignments[cid] = pawn
+                    if chosenFn ~= "" then
+                        parkedBotPawns[chosenFn] = nil
+                        aiDisabledPawns[chosenFn] = nil
+                    end
+                    proxyAirborne[cid] = nil
+                    DisableAIOnPawn(pawn)
+                    ForcePawnTeam(pawn, rp.team)
+                    SetPawnActiveVisibility(pawn, true)
+                    proxyLastHP[cid] = GetPawnHP(pawn, nil)
+                    Log(string.format("Bound PvP proxy for %s (%s, RoomTeam=%d, MyTeam=%d) -> %s",
+                        tostring(rp.name), tostring(rp.hero), rp.team, effMyTeam, tostring(chosenFn)))
+                end
             else
                 missingProxy = true
             end

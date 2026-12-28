@@ -186,9 +186,14 @@ local function TravelToMap(mapPath, extraCmds)
             -- Automatically apply team/input unstick once the match map finishes loading
             ExecuteWithDelay(4500, function()
                 RunExecOnLocalPC("CHEAT_SetInputModeGameOnly")
-                -- Only apply a launch-authored team; host/join teams are authored in-game.
+                -- Apply launch-authored or P2P-authoritative team (UE5 ATeamState / CHEAT_SetTeam is 1-based: 0->1 Blue, 1->2 Red)
                 if team then
-                    RunExecOnLocalPC("CHEAT_SetTeam " .. team)
+                    local tNum = tonumber(team)
+                    if tNum == 0 or tNum == 1 then
+                        RunExecOnLocalPC("CHEAT_SetTeam " .. tostring(tNum + 1))
+                    elseif tNum == 2 then
+                        RunExecOnLocalPC("CHEAT_ToggleSpectate")
+                    end
                 end
                 RunExecOnLocalPC("ResetIgnoreMoveInput")
                 RunExecOnLocalPC("ResetIgnoreLookInput")
